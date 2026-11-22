@@ -6,8 +6,9 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 
-contract ChainVault is Ownable2Step, ReentrancyGuard {
+contract ChainVault is Ownable2Step, ReentrancyGuard, Pausable {
     using SafeERC20 for IERC20;
 
     mapping(address => bool) public allowedTokens;
@@ -35,7 +36,15 @@ contract ChainVault is Ownable2Step, ReentrancyGuard {
 
     constructor(address initialOwner) Ownable(initialOwner) {}
 
-    function depositETH() external payable {
+    function pause() external onlyOwner {
+        _pause();
+    }
+    
+    function unpause() external onlyOwner {
+        _unpause();
+    }
+
+    function depositETH() external payable whenNotPaused {
         if (msg.value == 0) {
             revert ZeroDeposit();
         }
@@ -43,7 +52,7 @@ contract ChainVault is Ownable2Step, ReentrancyGuard {
         emit ETHDeposited(msg.sender, msg.value);
     }
 
-    receive() external payable {
+    receive() external payable whenNotPaused {
         if (msg.value == 0) {
             revert ZeroDeposit();
         }
@@ -55,7 +64,7 @@ contract ChainVault is Ownable2Step, ReentrancyGuard {
         return address(this).balance;
     }
 
-    function withdrawETH(uint256 amount) external nonReentrant onlyOwner {
+    function withdrawETH(uint256 amount) external nonReentrant onlyOwner whenNotPaused {
         if (amount == 0) {
             revert ZeroWithdrawal();
         }
@@ -85,7 +94,7 @@ contract ChainVault is Ownable2Step, ReentrancyGuard {
         emit TokenAllowlistUpdated(token, allowed);
     }
 
-    function depositToken(address token, uint256 amount) external nonReentrant {
+    function depositToken(address token, uint256 amount) external nonReentrant whenNotPaused {
         if (token == address(0) || token.code.length == 0) {
             revert InvalidTokenAddress();
         }
@@ -117,7 +126,7 @@ contract ChainVault is Ownable2Step, ReentrancyGuard {
         return IERC20(token).balanceOf(address(this));
     }
 
-    function withdrawToken(address token, uint256 amount) external nonReentrant onlyOwner {
+    function withdrawToken(address token, uint256 amount) external nonReentrant onlyOwner whenNotPaused {
         if (token == address(0) || token.code.length == 0) {
             revert InvalidTokenAddress();
         }

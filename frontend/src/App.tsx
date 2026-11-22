@@ -7,7 +7,14 @@ import {
   useReadContract,
   useConnect,
 } from 'wagmi'
-import { formatEther, formatUnits } from 'viem'
+
+import {
+  formatEther,
+  parseEther,
+  parseUnits,
+  formatUnits,
+} from 'viem'
+
 import {
   CHAINVAULT_ADDRESS,
   CVT_TOKEN_ADDRESS,
@@ -20,7 +27,6 @@ import {
   useWaitForTransactionReceipt,
 } from 'wagmi'
 
-import { parseEther, parseUnits } from 'viem'
 
 function App() {
     const queryClient = useQueryClient()
@@ -37,6 +43,47 @@ function App() {
   const [cvtDepositAmount, setCvtDepositAmount] = useState('')
   const [cvtWithdrawAmount, setCvtWithdrawAmount] = useState('')
   const { connect, connectors, isPending, error } = useConnect()
+  const [transactions, setTransactions] = useState<any[]>([])
+  const [isLoadingTransactions, setIsLoadingTransactions] = useState(false)
+  const [transactionError, setTransactionError] = useState('')
+ 
+
+  async function fetchTransactions() {
+    try {
+      setIsLoadingTransactions(true)
+      setTransactionError('')
+  
+      const response = await fetch(
+        'http://localhost:4000/api/transactions'
+      )
+  
+      if (!response.ok) {
+        throw new Error(`API error: ${response.status}`)
+      }
+  
+      const data = await response.json()
+  
+      setTransactions(
+        [...(data.transactions || [])].sort(
+          (a, b) => Number(b.blockNumber) - Number(a.blockNumber)
+        )
+      )
+    } catch (error) {
+      console.error('Failed to fetch transactions:', error)
+      setTransactionError(
+        'Unable to load transactions. Please check your backend server.'
+      )
+      setTransactions([])
+    } finally {
+      setIsLoadingTransactions(false)
+    }
+  }
+
+
+
+  useEffect(() => {
+    void fetchTransactions()
+  }, [])
 
   const {
     writeContract: withdrawToken,
@@ -354,9 +401,127 @@ function App() {
         </section>
 
 
+
+        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold">Recent Transactions</h2>
+          
+            <button
+              onClick={fetchTransactions}
+              disabled={isLoadingTransactions}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+            >
+              {isLoadingTransactions ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
+        
+            {isLoadingTransactions ? (
+              <p className="mt-4 text-slate-400">Loading transactions...</p>
+            ) : transactionError ? (
+              <div className="mt-4 rounded-lg border border-red-800 bg-red-950 p-4">
+                <p className="text-red-300">{transactionError}</p>
+                <button
+                  onClick={fetchTransactions}
+                  className="mt-3 rounded-lg bg-red-700 px-4 py-2 text-sm hover:bg-red-600"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : transactions.length === 0 ? (
+              <p className="mt-4 text-slate-400">No transactions found.</p>
+            ) : (
+            <div className="mt-5 space-y-4">
+              {transactions.map((tx, index) => {
+                const isETH =
+                  tx.eventName === 'ETHDeposited' ||
+                  tx.eventName === 'ETHWithdrawn'
+        
+                const isDeposit =
+                  tx.eventName === 'ETHDeposited' ||
+                  tx.eventName === 'TokenDeposited'
+        
+                const isAllowlistUpdate =
+                  tx.eventName === 'TokenAllowlistUpdated'
+        
+                const amount = isAllowlistUpdate
+                  ? null
+                  : isETH
+                    ? formatEther(BigInt(tx.args.amount))
+                    : formatUnits(BigInt(tx.args.amount), 18)
+        
+                const title =
+                  tx.eventName === 'ETHDeposited'
+                    ? 'ETH Deposit'
+                    : tx.eventName === 'ETHWithdrawn'
+                      ? 'ETH Withdrawal'
+                      : tx.eventName === 'TokenDeposited'
+                        ? 'CVT Deposit'
+                        : tx.eventName === 'TokenWithdrawn'
+                          ? 'CVT Withdrawal'
+                          : 'Token Allowlist Updated'
+        
+                return (
+                  <div
+                    key={`${tx.transactionHash}-${index}`}
+                    className="rounded-xl border border-slate-800 p-4"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-semibold">{title}</span>
+        
+                      <span
+                        className={
+                          isAllowlistUpdate
+                            ? 'text-blue-400'
+                            : isDeposit
+                              ? 'text-green-400'
+                              : 'text-red-400'
+                        }
+                      >
+                        {isAllowlistUpdate
+                          ? tx.args.allowed
+                            ? 'CVT Allowed'
+                            : 'CVT Removed'
+                          : `${isDeposit ? '+' : '-'}${amount} ${isETH ? 'ETH' : 'CVT'}`}
+                      </span>
+                    </div>
+        
+                    <div className="mt-2 space-y-1 text-sm text-slate-400">
+                      <p>Block: {tx.blockNumber?.toString()}</p>
+                    
+                      <p>
+                        Date: {new Date(tx.timestamp * 1000).toLocaleString()}
+                      </p>
+                    
+                      {tx.args.account && (
+                        <p className="break-all">
+                          Wallet: {tx.args.account}
+                        </p>
+                      )}
+                    
+                      <p className="break-all">
+                        Hash: {tx.transactionHash?.slice(0, 10)}...
+                        {tx.transactionHash?.slice(-8)}
+                      </p>
+                    </div>
+        
+                    <a
+                      href={`https://sepolia.etherscan.io/tx/${tx.transactionHash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 block break-all text-sm text-blue-400 hover:underline"
+                    >
+                      View transaction on Etherscan
+                    </a>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
+
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">Deposit ETH</h2>
-
+        
           <input
             type="number"
             min="0"
@@ -366,11 +531,15 @@ function App() {
             onChange={(e) => setEthAmount(e.target.value)}
             className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white"
           />
-
+        
           <button
             onClick={handleEthDeposit}
-            disabled={isDepositing || isConfirming || chain?.id !== 11155111}
-            className="mt-4 w-full rounded-xl bg-indigo-600 p-3 font-semibold hover:bg-indigo-700 disabled:opacity-50"
+            disabled={
+              isDepositing ||
+              isConfirming ||
+              chain?.id !== 11155111
+            }
+            className="mt-4 w-full rounded-xl bg-blue-600 p-3 font-semibold hover:bg-blue-700 disabled:opacity-50"
           >
             {isDepositing
               ? 'Confirm in wallet...'
@@ -378,20 +547,19 @@ function App() {
                 ? 'Confirming transaction...'
                 : 'Deposit ETH'}
           </button>
-
+        
           {depositSuccess && (
             <p className="mt-3 text-green-400">
               ETH deposit successful!
             </p>
           )}
-
+        
           {depositError && (
             <p className="mt-3 break-words text-red-400">
               {depositError.message}
             </p>
           )}
         </section>
-
 
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">Withdraw ETH</h2>

@@ -18,6 +18,106 @@ contract ChainVaultTest is Test {
         vault = new ChainVault(owner);
     }
 
+    function test_OwnerCanPauseVault() public {
+        vm.prank(owner);
+        vault.pause();
+    
+        assertTrue(vault.paused());
+    }
+    
+    function test_NonOwnerCannotPauseVault() public {
+        vm.prank(attacker);
+        vm.expectRevert();
+    
+        vault.pause();
+    }
+    
+    function test_OwnerCanUnpauseVault() public {
+        vm.startPrank(owner);
+        vault.pause();
+        vault.unpause();
+        vm.stopPrank();
+    
+        assertFalse(vault.paused());
+    }
+    
+    function test_ETHDepositRevertsWhenPaused() public {
+        vm.prank(owner);
+        vault.pause();
+    
+        vm.deal(depositor, 1 ether);
+    
+        vm.prank(depositor);
+        vm.expectRevert();
+    
+        vault.depositETH{value: 1 ether}();
+    }
+
+    function test_DirectETHTransferRevertsWhenPaused() public {
+        vm.prank(owner);
+        vault.pause();
+    
+        vm.deal(depositor, 1 ether);
+    
+        vm.prank(depositor);
+        (bool success,) = address(vault).call{value: 1 ether}("");
+    
+        assertFalse(success);
+        assertEq(address(vault).balance, 0);
+    }
+    
+    function test_ETHWithdrawalRevertsWhenPaused() public {
+        vm.deal(address(vault), 2 ether);
+    
+        vm.prank(owner);
+        vault.pause();
+    
+        vm.prank(owner);
+        vm.expectRevert();
+    
+        vault.withdrawETH(1 ether);
+    }
+
+
+    function test_TokenDepositRevertsWhenPaused() public {
+        ERC20Mock token = new ERC20Mock();
+    
+        vm.prank(owner);
+        vault.setTokenAllowed(address(token), true);
+    
+        token.mint(depositor, 100 ether);
+    
+        vm.prank(owner);
+        vault.pause();
+    
+        vm.startPrank(depositor);
+        token.approve(address(vault), 50 ether);
+    
+        vm.expectRevert();
+        vault.depositToken(address(token), 50 ether);
+    
+        vm.stopPrank();
+    }
+    
+    function test_TokenWithdrawalRevertsWhenPaused() public {
+        ERC20Mock token = new ERC20Mock();
+    
+        vm.prank(owner);
+        vault.setTokenAllowed(address(token), true);
+    
+        token.mint(address(vault), 100 ether);
+    
+        vm.prank(owner);
+        vault.pause();
+    
+        vm.prank(owner);
+        vm.expectRevert();
+    
+        vault.withdrawToken(address(token), 50 ether);
+    }
+
+
+
     function test_InitialOwnerIsCorrect() public view {
         assertEq(vault.owner(), owner);
     }

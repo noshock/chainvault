@@ -77,6 +77,50 @@ export const CHAINVAULT_ABI = [
     ],
     outputs: [],
   },
+
+  // Events
+  {
+    type: 'event',
+    name: 'ETHDeposited',
+    inputs: [
+      { name: 'depositor', type: 'address', indexed: true },
+      { name: 'amount', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'ETHWithdrawn',
+    inputs: [
+      { name: 'owner', type: 'address', indexed: true },
+      { name: 'amount', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'TokenAllowlistUpdated',
+    inputs: [
+      { name: 'token', type: 'address', indexed: true },
+      { name: 'allowed', type: 'bool', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'TokenDeposited',
+    inputs: [
+      { name: 'token', type: 'address', indexed: true },
+      { name: 'depositor', type: 'address', indexed: true },
+      { name: 'amount', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'TokenWithdrawn',
+    inputs: [
+      { name: 'token', type: 'address', indexed: true },
+      { name: 'owner', type: 'address', indexed: true },
+      { name: 'amount', type: 'uint256', indexed: false },
+    ],
+  },
 ] as const
 
 export const ERC20_ABI = [
