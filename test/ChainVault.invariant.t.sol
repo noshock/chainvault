@@ -6,7 +6,7 @@ import {StdInvariant} from "forge-std/StdInvariant.sol";
 import {ChainVault} from "../src/ChainVault.sol";
 import {ERC20Mock} from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
 
-contract ChainVaultHandler {
+contract ChainVaultHandler is Test {
     ChainVault public vault;
     ERC20Mock public token;
 
@@ -40,12 +40,15 @@ contract ChainVaultHandler {
 
     function withdrawETH(uint96 rawAmount) external {
         uint256 balance = address(vault).balance;
-
         uint256 amount = uint256(rawAmount) % (balance + 1);
 
         if (amount == 0) return;
 
-        vault.withdrawETH(amount);
+        vault.requestETHWithdrawal(amount);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vault.executeETHWithdrawal();
 
         totalWithdrawn += amount;
     }
@@ -68,7 +71,11 @@ contract ChainVaultHandler {
 
         if (amount == 0) return;
 
-        vault.withdrawToken(address(token), amount);
+        vault.requestTokenWithdrawal(address(token), amount);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vault.executeTokenWithdrawal(address(token));
 
         totalTokenWithdrawn += amount;
     }

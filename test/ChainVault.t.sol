@@ -21,102 +21,267 @@ contract ChainVaultTest is Test {
     function test_OwnerCanPauseVault() public {
         vm.prank(owner);
         vault.pause();
-    
+
         assertTrue(vault.paused());
     }
-    
+
     function test_NonOwnerCannotPauseVault() public {
         vm.prank(attacker);
         vm.expectRevert();
-    
+
         vault.pause();
     }
-    
+
     function test_OwnerCanUnpauseVault() public {
         vm.startPrank(owner);
         vault.pause();
         vault.unpause();
         vm.stopPrank();
-    
+
         assertFalse(vault.paused());
     }
-    
+
     function test_ETHDepositRevertsWhenPaused() public {
         vm.prank(owner);
         vault.pause();
-    
+
         vm.deal(depositor, 1 ether);
-    
+
         vm.prank(depositor);
         vm.expectRevert();
-    
+
         vault.depositETH{value: 1 ether}();
     }
 
     function test_DirectETHTransferRevertsWhenPaused() public {
         vm.prank(owner);
         vault.pause();
-    
+
         vm.deal(depositor, 1 ether);
-    
+
         vm.prank(depositor);
         (bool success,) = address(vault).call{value: 1 ether}("");
-    
+
         assertFalse(success);
         assertEq(address(vault).balance, 0);
     }
-    
+
     function test_ETHWithdrawalRevertsWhenPaused() public {
         vm.deal(address(vault), 2 ether);
-    
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
         vm.prank(owner);
         vault.pause();
-    
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
         vm.prank(owner);
         vm.expectRevert();
-    
-        vault.withdrawETH(1 ether);
+        vault.executeETHWithdrawal();
     }
-
 
     function test_TokenDepositRevertsWhenPaused() public {
         ERC20Mock token = new ERC20Mock();
-    
+
         vm.prank(owner);
         vault.setTokenAllowed(address(token), true);
-    
+
         token.mint(depositor, 100 ether);
-    
+
         vm.prank(owner);
         vault.pause();
-    
+
         vm.startPrank(depositor);
         token.approve(address(vault), 50 ether);
-    
+
         vm.expectRevert();
         vault.depositToken(address(token), 50 ether);
-    
+
         vm.stopPrank();
     }
-    
+
     function test_TokenWithdrawalRevertsWhenPaused() public {
         ERC20Mock token = new ERC20Mock();
-    
+
         vm.prank(owner);
         vault.setTokenAllowed(address(token), true);
-    
+
         token.mint(address(vault), 100 ether);
-    
+
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+
         vm.prank(owner);
         vault.pause();
-    
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
         vm.prank(owner);
         vm.expectRevert();
-    
-        vault.withdrawToken(address(token), 50 ether);
+        vault.executeTokenWithdrawal(address(token));
     }
 
+    function test_OwnerCanCancelETHWithdrawalWhilePaused() public {
+        vm.deal(address(vault), 1 ether);
 
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.prank(owner);
+        vault.pause();
+
+        vm.prank(owner);
+        vault.cancelETHWithdrawal();
+
+        (uint256 amount, uint256 executableAt) = vault.pendingWithdrawals(address(0));
+
+        assertEq(amount, 0);
+        assertEq(executableAt, 0);
+    }
+
+    function test_ETHWithdrawalCannotExecuteEarly() public {
+        vm.deal(address(vault), 2 ether);
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.warp(block.timestamp + 23 hours);
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.TimelockNotExpired.selector);
+        vault.executeETHWithdrawal();
+    }
+
+    function test_ETHWithdrawalExecutesAtExactTimelockBoundary() public {
+        vm.deal(address(vault), 2 ether);
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeETHWithdrawal();
+
+        assertEq(address(vault).balance, 1 ether);
+        assertEq(owner.balance, 1 ether);
+    }
+
+    function test_CannotRequestDuplicateETHWithdrawal() public {
+        vm.deal(address(vault), 2 ether);
+
+        vm.startPrank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.expectRevert(ChainVault.WithdrawalAlreadyPending.selector);
+        vault.requestETHWithdrawal(0.5 ether);
+        vm.stopPrank();
+    }
+
+    function test_OwnerCanCancelETHWithdrawal() public {
+        vm.deal(address(vault), 2 ether);
+
+        vm.startPrank(owner);
+        vault.requestETHWithdrawal(1 ether);
+        vault.cancelETHWithdrawal();
+        vm.stopPrank();
+
+        (, uint256 executableAt) = vault.pendingWithdrawals(address(0));
+        assertEq(executableAt, 0);
+    }
+
+    function test_NonOwnerCannotCancelETHWithdrawal() public {
+        vm.deal(address(vault), 2 ether);
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.prank(attacker);
+        vm.expectRevert();
+        vault.cancelETHWithdrawal();
+    }
+
+    function test_NonOwnerCannotExecuteETHWithdrawal() public {
+        vm.deal(address(vault), 1 ether);
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(attacker);
+        vm.expectRevert();
+        vault.executeETHWithdrawal();
+    }
+
+    function test_TokenWithdrawalCannotExecuteEarly() public {
+        ERC20Mock token = new ERC20Mock();
+        token.mint(address(vault), 100 ether);
+
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+
+        vm.warp(block.timestamp + 23 hours);
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.TimelockNotExpired.selector);
+        vault.executeTokenWithdrawal(address(token));
+    }
+
+    function test_TokenWithdrawalExecutesAtExactTimelockBoundary() public {
+        ERC20Mock token = new ERC20Mock();
+        token.mint(address(vault), 100 ether);
+
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeTokenWithdrawal(address(token));
+
+        assertEq(token.balanceOf(owner), 50 ether);
+        assertEq(token.balanceOf(address(vault)), 50 ether);
+    }
+
+    function test_CannotRequestDuplicateTokenWithdrawal() public {
+        ERC20Mock token = new ERC20Mock();
+        token.mint(address(vault), 100 ether);
+
+        vm.startPrank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+
+        vm.expectRevert(ChainVault.WithdrawalAlreadyPending.selector);
+        vault.requestTokenWithdrawal(address(token), 25 ether);
+        vm.stopPrank();
+    }
+
+    function test_OwnerCanCancelTokenWithdrawal() public {
+        ERC20Mock token = new ERC20Mock();
+        token.mint(address(vault), 100 ether);
+
+        vm.startPrank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+        vault.cancelTokenWithdrawal(address(token));
+        vm.stopPrank();
+
+        (, uint256 executableAt) = vault.pendingWithdrawals(address(token));
+        assertEq(executableAt, 0);
+    }
+
+    function test_NonOwnerCannotCancelTokenWithdrawal() public {
+        ERC20Mock token = new ERC20Mock();
+        token.mint(address(vault), 100 ether);
+
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+
+        vm.prank(attacker);
+        vm.expectRevert();
+        vault.cancelTokenWithdrawal(address(token));
+    }
 
     function test_InitialOwnerIsCorrect() public view {
         assertEq(vault.owner(), owner);
@@ -157,11 +322,15 @@ contract ChainVaultTest is Test {
 
     function test_OwnerCanWithdrawETH() public {
         vm.deal(address(vault), 5 ether);
-
         uint256 ownerBalanceBefore = owner.balance;
 
         vm.prank(owner);
-        vault.withdrawETH(2 ether);
+        vault.requestETHWithdrawal(2 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeETHWithdrawal();
 
         assertEq(address(vault).balance, 3 ether);
         assertEq(owner.balance, ownerBalanceBefore + 2 ether);
@@ -172,8 +341,7 @@ contract ChainVaultTest is Test {
 
         vm.prank(attacker);
         vm.expectRevert();
-
-        vault.withdrawETH(1 ether);
+        vault.requestETHWithdrawal(1 ether);
     }
 
     function test_WithdrawMoreThanBalanceReverts() public {
@@ -181,20 +349,18 @@ contract ChainVaultTest is Test {
 
         vm.prank(owner);
         vm.expectRevert(ChainVault.InsufficientBalance.selector);
-
-        vault.withdrawETH(2 ether);
+        vault.requestETHWithdrawal(2 ether);
     }
 
     function test_ZeroWithdrawalReverts() public {
         vm.prank(owner);
         vm.expectRevert(ChainVault.ZeroWithdrawal.selector);
 
-        vault.withdrawETH(0);
+        vault.requestETHWithdrawal(0);
     }
 
     function test_ReentrancyAttackIsBlocked() public {
         ReentrantOwner maliciousOwner = new ReentrantOwner();
-
         ChainVault targetVault = new ChainVault(address(maliciousOwner));
 
         maliciousOwner.setVault(targetVault);
@@ -202,6 +368,10 @@ contract ChainVaultTest is Test {
         vm.deal(address(targetVault), 2 ether);
 
         maliciousOwner.attack();
+
+        vm.warp(block.timestamp + targetVault.WITHDRAWAL_DELAY());
+
+        maliciousOwner.executeAttack();
 
         assertEq(address(targetVault).balance, 1 ether);
         assertEq(address(maliciousOwner).balance, 1 ether);
@@ -346,7 +516,12 @@ contract ChainVaultTest is Test {
         vm.stopPrank();
 
         vm.prank(owner);
-        vault.withdrawToken(address(token), 40 ether);
+        vault.requestTokenWithdrawal(address(token), 40 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeTokenWithdrawal(address(token));
 
         assertEq(token.balanceOf(owner), 40 ether);
         assertEq(token.balanceOf(address(vault)), 60 ether);
@@ -367,19 +542,17 @@ contract ChainVaultTest is Test {
 
         vm.prank(attacker);
         vm.expectRevert();
-        vault.withdrawToken(address(token), 50 ether);
+
+        vault.requestTokenWithdrawal(address(token), 50 ether);
     }
 
     function test_WithdrawMoreTokensThanBalanceReverts() public {
         ERC20Mock token = new ERC20Mock();
 
         vm.prank(owner);
-        vault.setTokenAllowed(address(token), true);
-
-        vm.prank(owner);
         vm.expectRevert(ChainVault.InsufficientBalance.selector);
 
-        vault.withdrawToken(address(token), 100 ether);
+        vault.requestTokenWithdrawal(address(token), 100 ether);
     }
 
     function test_ZeroTokenWithdrawalReverts() public {
@@ -388,7 +561,7 @@ contract ChainVaultTest is Test {
         vm.prank(owner);
         vm.expectRevert(ChainVault.ZeroWithdrawal.selector);
 
-        vault.withdrawToken(address(token), 0);
+        vault.requestTokenWithdrawal(address(token), 0);
     }
 
     function test_OwnerCanWithdrawAfterTokenRevocation() public {
@@ -408,7 +581,12 @@ contract ChainVaultTest is Test {
         vault.setTokenAllowed(address(token), false);
 
         vm.prank(owner);
-        vault.withdrawToken(address(token), 100 ether);
+        vault.requestTokenWithdrawal(address(token), 100 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeTokenWithdrawal(address(token));
 
         assertEq(token.balanceOf(owner), 100 ether);
         assertEq(token.balanceOf(address(vault)), 0);
@@ -489,11 +667,63 @@ contract ChainVaultTest is Test {
         vault.acceptOwnership();
 
         vm.prank(newOwner);
-        vault.withdrawToken(address(token), 100 ether);
+        vault.requestTokenWithdrawal(address(token), 100 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(newOwner);
+        vault.executeTokenWithdrawal(address(token));
 
         assertEq(token.balanceOf(newOwner), 100 ether);
         assertEq(token.balanceOf(owner), 0);
         assertEq(token.balanceOf(address(vault)), 0);
+    }
+
+    function test_PendingWithdrawalCanBeExecutedByNewOwner() public {
+        ERC20Mock token = new ERC20Mock();
+        address newOwner = makeAddr("newOwner");
+
+        token.mint(address(vault), 100 ether);
+
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+
+        vm.prank(owner);
+        vault.transferOwnership(newOwner);
+
+        vm.prank(newOwner);
+        vault.acceptOwnership();
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(newOwner);
+        vault.executeTokenWithdrawal(address(token));
+
+        assertEq(token.balanceOf(newOwner), 50 ether);
+        assertEq(token.balanceOf(address(vault)), 50 ether);
+    }
+
+    function test_PendingETHWithdrawalCanBeExecutedByNewOwner() public {
+        vm.deal(address(vault), 2 ether);
+    
+        address newOwner = makeAddr("newOwner");
+    
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+    
+        vm.prank(owner);
+        vault.transferOwnership(newOwner);
+    
+        vm.prank(newOwner);
+        vault.acceptOwnership();
+    
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+    
+        vm.prank(newOwner);
+        vault.executeETHWithdrawal();
+    
+        assertEq(newOwner.balance, 1 ether);
+        assertEq(address(vault).balance, 1 ether);
     }
 
     function test_NonContractAddressDepositReverts() public {
@@ -547,7 +777,12 @@ contract ChainVaultTest is Test {
         vm.stopPrank();
 
         vm.prank(owner);
-        vault.withdrawToken(address(token), 5 ether);
+        vault.requestTokenWithdrawal(address(token), 5 ether);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeTokenWithdrawal(address(token));
 
         assertTrue(token.withdrawReentryBlocked());
         assertEq(token.balanceOf(owner), 5 ether);
@@ -600,7 +835,12 @@ contract ChainVaultTest is Test {
         vm.stopPrank();
 
         vm.prank(owner);
-        vault.withdrawToken(address(token), amount);
+        vault.requestTokenWithdrawal(address(token), amount);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeTokenWithdrawal(address(token));
 
         assertEq(token.balanceOf(owner), amount);
         assertEq(token.balanceOf(address(vault)), 0);
@@ -615,7 +855,12 @@ contract ChainVaultTest is Test {
         vault.depositETH{value: amount}();
 
         vm.prank(owner);
-        vault.withdrawETH(amount);
+        vault.requestETHWithdrawal(amount);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vault.executeETHWithdrawal();
 
         assertEq(address(vault).balance, 0);
         assertEq(owner.balance, amount);
@@ -647,7 +892,7 @@ contract ReentrantToken is ERC20 {
         }
 
         if (from == address(vault) && address(vault) != address(0)) {
-            (bool success,) = address(vault).call(abi.encodeCall(ChainVault.withdrawToken, (address(this), 1)));
+            (bool success,) = address(vault).call(abi.encodeCall(ChainVault.executeTokenWithdrawal, (address(this))));
 
             withdrawReentryBlocked = !success;
         }
@@ -683,13 +928,20 @@ contract ReentrantOwner {
     }
 
     function attack() external {
-        vault.withdrawETH(1 ether);
+        vault.requestETHWithdrawal(1 ether);
+
+        // Simulate the 24-hour timelock.
+        // The test must advance time before execution.
+    }
+
+    function executeAttack() external {
+        vault.executeETHWithdrawal();
     }
 
     receive() external payable {
         attempts++;
 
-        (bool success,) = address(vault).call(abi.encodeCall(ChainVault.withdrawETH, (1 ether)));
+        (bool success,) = address(vault).call(abi.encodeCall(ChainVault.executeETHWithdrawal, ()));
 
         reentryBlocked = !success;
     }
