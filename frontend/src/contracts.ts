@@ -1,10 +1,12 @@
 export const CHAINVAULT_ADDRESS =
-  '0x8da05B941Fb8c895137F778bFDa177Be5bBd33C7' as const
+  '0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8' as const
 
 export const CVT_TOKEN_ADDRESS =
   '0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8' as const
 
+
 export const CHAINVAULT_ABI = [
+  // Read functions
   {
     type: 'function',
     name: 'ethBalance',
@@ -14,24 +16,34 @@ export const CHAINVAULT_ABI = [
   },
   {
     type: 'function',
-    name: 'depositETH',
-    stateMutability: 'payable',
-    inputs: [],
-    outputs: [],
-  },
-  {
-    type: 'function',
-    name: 'withdrawETH',
-    stateMutability: 'nonpayable',
-    inputs: [{ name: 'amount', type: 'uint256' }],
-    outputs: [],
-  },
-  {
-    type: 'function',
     name: 'owner',
     stateMutability: 'view',
     inputs: [],
     outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'WITHDRAWAL_DELAY',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'pendingWithdrawals',
+    stateMutability: 'view',
+    inputs: [{ name: '', type: 'address' }],
+    outputs: [
+      { name: 'amount', type: 'uint256' },
+      { name: 'executableAt', type: 'uint256' },
+    ],
+  },
+  {
+    type: 'function',
+    name: 'paused',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'bool' }],
   },
   {
     type: 'function',
@@ -47,6 +59,15 @@ export const CHAINVAULT_ABI = [
     inputs: [{ name: 'token', type: 'address' }],
     outputs: [{ name: '', type: 'uint256' }],
   },
+
+  // Deposit functions
+  {
+    type: 'function',
+    name: 'depositETH',
+    stateMutability: 'payable',
+    inputs: [],
+    outputs: [],
+  },
   {
     type: 'function',
     name: 'depositToken',
@@ -57,9 +78,34 @@ export const CHAINVAULT_ABI = [
     ],
     outputs: [],
   },
+
+  // ETH withdrawal timelock
   {
     type: 'function',
-    name: 'withdrawToken',
+    name: 'requestETHWithdrawal',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'amount', type: 'uint256' }],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'executeETHWithdrawal',
+    stateMutability: 'nonpayable',
+    inputs: [],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'cancelETHWithdrawal',
+    stateMutability: 'nonpayable',
+    inputs: [],
+    outputs: [],
+  },
+
+  // ERC-20 withdrawal timelock
+  {
+    type: 'function',
+    name: 'requestTokenWithdrawal',
     stateMutability: 'nonpayable',
     inputs: [
       { name: 'token', type: 'address' },
@@ -67,6 +113,22 @@ export const CHAINVAULT_ABI = [
     ],
     outputs: [],
   },
+  {
+    type: 'function',
+    name: 'executeTokenWithdrawal',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'token', type: 'address' }],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'cancelTokenWithdrawal',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'token', type: 'address' }],
+    outputs: [],
+  },
+
+  // Owner controls
   {
     type: 'function',
     name: 'setTokenAllowed',
@@ -77,8 +139,22 @@ export const CHAINVAULT_ABI = [
     ],
     outputs: [],
   },
+  {
+    type: 'function',
+    name: 'pause',
+    stateMutability: 'nonpayable',
+    inputs: [],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'unpause',
+    stateMutability: 'nonpayable',
+    inputs: [],
+    outputs: [],
+  },
 
-  // Events
+  // Existing events
   {
     type: 'event',
     name: 'ETHDeposited',
@@ -121,7 +197,37 @@ export const CHAINVAULT_ABI = [
       { name: 'amount', type: 'uint256', indexed: false },
     ],
   },
+
+  // New timelock events
+  {
+    type: 'event',
+    name: 'WithdrawalRequested',
+    inputs: [
+      { name: 'asset', type: 'address', indexed: true },
+      { name: 'owner', type: 'address', indexed: true },
+      { name: 'amount', type: 'uint256', indexed: false },
+      { name: 'executableAt', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'WithdrawalCancelled',
+    inputs: [
+      { name: 'asset', type: 'address', indexed: true },
+      { name: 'owner', type: 'address', indexed: true },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'WithdrawalExecuted',
+    inputs: [
+      { name: 'asset', type: 'address', indexed: true },
+      { name: 'owner', type: 'address', indexed: true },
+      { name: 'amount', type: 'uint256', indexed: false },
+    ],
+  },
 ] as const
+
 
 export const ERC20_ABI = [
   {

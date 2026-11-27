@@ -46,23 +46,23 @@ function App() {
   const [transactions, setTransactions] = useState<any[]>([])
   const [isLoadingTransactions, setIsLoadingTransactions] = useState(false)
   const [transactionError, setTransactionError] = useState('')
- 
+
 
   async function fetchTransactions() {
     try {
       setIsLoadingTransactions(true)
       setTransactionError('')
-  
+
       const response = await fetch(
         'http://localhost:4000/api/transactions'
       )
-  
+
       if (!response.ok) {
         throw new Error(`API error: ${response.status}`)
       }
-  
+
       const data = await response.json()
-  
+
       setTransactions(
         [...(data.transactions || [])].sort(
           (a, b) => Number(b.blockNumber) - Number(a.blockNumber)
@@ -79,24 +79,22 @@ function App() {
     }
   }
 
-
-
   useEffect(() => {
     void fetchTransactions()
   }, [])
 
   const {
-    writeContract: withdrawToken,
-    data: tokenWithdrawHash,
-    isPending: isTokenWithdrawing,
-    error: tokenWithdrawError,
+    writeContract: writeWithdrawal,
+    data: withdrawalHash,
+    isPending: isWithdrawalPending,
+    error: withdrawalError,
   } = useWriteContract()
 
   const {
-    isLoading: isTokenWithdrawConfirming,
-    isSuccess: tokenWithdrawSuccess,
+    isLoading: isWithdrawalConfirming,
+    isSuccess: withdrawalSuccess,
   } = useWaitForTransactionReceipt({
-    hash: tokenWithdrawHash,
+    hash: withdrawalHash,
   })
 
   const {
@@ -128,19 +126,21 @@ function App() {
   })
   const [withdrawAmount, setWithdrawAmount] = useState('')
 
-  const {
-    writeContract: withdrawETH,
-    data: withdrawHash,
-    isPending: isWithdrawing,
-    error: withdrawError,
-  } = useWriteContract()
+  const [withdrawalType, setWithdrawalType] = useState<
+    'ETH' | 'CVT' | null
+  >(null)
 
-  const {
-    isLoading: isWithdrawConfirming,
-    isSuccess: withdrawSuccess,
-  } = useWaitForTransactionReceipt({
-    hash: withdrawHash,
-  })
+  const [currentTime, setCurrentTime] = useState(
+    Math.floor(Date.now() / 1000)
+  )
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(Math.floor(Date.now() / 1000))
+    }, 1000)
+
+    return () => clearInterval(timer)
+  }, [])
 
   const {
     writeContract,
@@ -156,20 +156,18 @@ function App() {
     hash: depositHash,
   })
 
-    useEffect(() => {
+  useEffect(() => {
     if (
       depositSuccess ||
-      withdrawSuccess ||
-      tokenDepositSuccess ||
-      tokenWithdrawSuccess
+      withdrawalSuccess ||
+      tokenDepositSuccess
     ) {
       refreshBalances()
     }
   }, [
     depositSuccess,
-    withdrawSuccess,
+    withdrawalSuccess,
     tokenDepositSuccess,
-    tokenWithdrawSuccess,
   ])
 
   function handleEthDeposit() {
@@ -232,53 +230,81 @@ function App() {
     })
   }
 
-  function handleCvtWithdraw() {
-    if (!cvtWithdrawAmount || Number(cvtWithdrawAmount) <= 0) {
-      return
-    }
+  const handleEthWithdraw = () => {
+    if (!withdrawAmount || Number(withdrawAmount) <= 0) return
+    if (chain?.id !== 11155111 || !isOwner) return
 
-    if (chain?.id !== 11155111) {
-      alert('Please switch to Sepolia network')
-      return
-    }
+    setWithdrawalType('ETH')
 
-    if (!isOwner) {
-      alert('Only the vault owner can withdraw')
-      return
-    }
-
-    withdrawToken({
+    writeWithdrawal({
       address: CHAINVAULT_ADDRESS,
       abi: CHAINVAULT_ABI,
-      functionName: 'withdrawToken',
-      args: [
-        CVT_TOKEN_ADDRESS,
-        parseUnits(cvtWithdrawAmount, 18),
-      ],
+      functionName: 'requestETHWithdrawal',
+      args: [parseEther(withdrawAmount)],
     })
   }
 
-  function handleEthWithdraw() {
-    if (!withdrawAmount || Number(withdrawAmount) <= 0) {
-      alert('Enter a valid withdrawal amount')
-      return
-    }
+  const handleCvtWithdraw = () => {
+    if (!cvtWithdrawAmount || Number(cvtWithdrawAmount) <= 0) return
+    if (chain?.id !== 11155111 || !isOwner) return
 
-    if (chain?.id !== 11155111) {
-      alert('Please switch to Sepolia network')
-      return
-    }
+    setWithdrawalType('CVT')
 
-    if (!isOwner) {
-      alert('Only the vault owner can withdraw')
-      return
-    }
-
-    withdrawETH({
+    writeWithdrawal({
       address: CHAINVAULT_ADDRESS,
       abi: CHAINVAULT_ABI,
-      functionName: 'withdrawETH',
-      args: [parseEther(withdrawAmount)],
+      functionName: 'requestTokenWithdrawal',
+      args: [CVT_TOKEN_ADDRESS, parseUnits(cvtWithdrawAmount, 18)],
+    })
+  }
+
+  const handleExecuteEthWithdrawal = () => {
+    if (chain?.id !== 11155111 || !isOwner) return
+
+    setWithdrawalType('ETH')
+
+    writeWithdrawal({
+      address: CHAINVAULT_ADDRESS,
+      abi: CHAINVAULT_ABI,
+      functionName: 'executeETHWithdrawal',
+    })
+  }
+
+  const handleCancelEthWithdrawal = () => {
+    if (chain?.id !== 11155111 || !isOwner) return
+
+    setWithdrawalType('ETH')
+
+    writeWithdrawal({
+      address: CHAINVAULT_ADDRESS,
+      abi: CHAINVAULT_ABI,
+      functionName: 'cancelETHWithdrawal',
+    })
+  }
+
+  const handleExecuteCvtWithdrawal = () => {
+    if (chain?.id !== 11155111 || !isOwner) return
+
+    setWithdrawalType('CVT')
+
+    writeWithdrawal({
+      address: CHAINVAULT_ADDRESS,
+      abi: CHAINVAULT_ABI,
+      functionName: 'executeTokenWithdrawal',
+      args: [CVT_TOKEN_ADDRESS],
+    })
+  }
+
+  const handleCancelCvtWithdrawal = () => {
+    if (chain?.id !== 11155111 || !isOwner) return
+
+    setWithdrawalType('CVT')
+
+    writeWithdrawal({
+      address: CHAINVAULT_ADDRESS,
+      abi: CHAINVAULT_ABI,
+      functionName: 'cancelTokenWithdrawal',
+      args: [CVT_TOKEN_ADDRESS],
     })
   }
 
@@ -318,6 +344,20 @@ function App() {
     address: CHAINVAULT_ADDRESS,
     abi: CHAINVAULT_ABI,
     functionName: 'allowedTokens',
+    args: [CVT_TOKEN_ADDRESS],
+  })
+
+  const { data: pendingEthWithdrawal } = useReadContract({
+    address: CHAINVAULT_ADDRESS,
+    abi: CHAINVAULT_ABI,
+    functionName: 'pendingWithdrawals',
+    args: ['0x0000000000000000000000000000000000000000'],
+  })
+
+  const { data: pendingCvtWithdrawal } = useReadContract({
+    address: CHAINVAULT_ADDRESS,
+    abi: CHAINVAULT_ABI,
+    functionName: 'pendingWithdrawals',
     args: [CVT_TOKEN_ADDRESS],
   })
 
@@ -405,7 +445,7 @@ function App() {
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl font-semibold">Recent Transactions</h2>
-          
+
             <button
               onClick={fetchTransactions}
               disabled={isLoadingTransactions}
@@ -414,7 +454,7 @@ function App() {
               {isLoadingTransactions ? 'Refreshing...' : 'Refresh'}
             </button>
           </div>
-        
+
             {isLoadingTransactions ? (
               <p className="mt-4 text-slate-400">Loading transactions...</p>
             ) : transactionError ? (
@@ -432,34 +472,67 @@ function App() {
             ) : (
             <div className="mt-5 space-y-4">
               {transactions.map((tx, index) => {
-                const isETH =
-                  tx.eventName === 'ETHDeposited' ||
-                  tx.eventName === 'ETHWithdrawn'
-        
-                const isDeposit =
-                  tx.eventName === 'ETHDeposited' ||
-                  tx.eventName === 'TokenDeposited'
-        
-                const isAllowlistUpdate =
-                  tx.eventName === 'TokenAllowlistUpdated'
-        
-                const amount = isAllowlistUpdate
-                  ? null
-                  : isETH
-                    ? formatEther(BigInt(tx.args.amount))
-                    : formatUnits(BigInt(tx.args.amount), 18)
-        
-                const title =
-                  tx.eventName === 'ETHDeposited'
-                    ? 'ETH Deposit'
-                    : tx.eventName === 'ETHWithdrawn'
-                      ? 'ETH Withdrawal'
-                      : tx.eventName === 'TokenDeposited'
-                        ? 'CVT Deposit'
-                        : tx.eventName === 'TokenWithdrawn'
-                          ? 'CVT Withdrawal'
-                          : 'Token Allowlist Updated'
-        
+              const isWithdrawalRequested =
+                tx.eventName === 'WithdrawalRequested'
+
+              const isWithdrawalCancelled =
+                tx.eventName === 'WithdrawalCancelled'
+
+              const isWithdrawalExecuted =
+                tx.eventName === 'WithdrawalExecuted'
+
+              const isTimelockEvent =
+                isWithdrawalRequested ||
+                isWithdrawalCancelled ||
+                isWithdrawalExecuted
+
+              const isETH =
+                tx.eventName === 'ETHDeposited' ||
+                tx.eventName === 'ETHWithdrawn' ||
+                (isTimelockEvent &&
+                  tx.args.asset?.toLowerCase() ===
+                    '0x0000000000000000000000000000000000000000')
+
+              const isDeposit =
+                tx.eventName === 'ETHDeposited' ||
+                tx.eventName === 'TokenDeposited'
+
+              const isAllowlistUpdate =
+                tx.eventName === 'TokenAllowlistUpdated'
+
+                const isVaultStatusEvent =
+                  tx.eventName === 'Paused' ||
+                  tx.eventName === 'Unpaused'
+
+              const amount = isAllowlistUpdate || isWithdrawalCancelled || isVaultStatusEvent
+                ? null
+                : isETH
+                  ? formatEther(BigInt(tx.args.amount))
+                  : formatUnits(BigInt(tx.args.amount), 18)
+
+              const assetName = isETH ? 'ETH' : 'CVT'
+
+              const title =
+               tx.eventName === 'Paused'
+                ? 'Vault Paused'
+                : tx.eventName === 'Unpaused'
+                  ? 'Vault Unpaused'
+                  : tx.eventName === 'ETHDeposited'
+                  ? 'ETH Deposit'
+                  : tx.eventName === 'ETHWithdrawn'
+                    ? 'ETH Withdrawal'
+                    : tx.eventName === 'TokenDeposited'
+                      ? 'CVT Deposit'
+                      : tx.eventName === 'TokenWithdrawn'
+                        ? 'CVT Withdrawal'
+                        : isWithdrawalRequested
+                          ? `${assetName} Withdrawal Requested`
+                          : isWithdrawalCancelled
+                            ? `${assetName} Withdrawal Cancelled`
+                            : isWithdrawalExecuted
+                              ? `${assetName} Withdrawal Executed`
+                              : 'Token Allowlist Updated'
+
                 return (
                   <div
                     key={`${tx.transactionHash}-${index}`}
@@ -467,43 +540,53 @@ function App() {
                   >
                     <div className="flex items-center justify-between gap-3">
                       <span className="font-semibold">{title}</span>
-        
+
                       <span
-                        className={
-                          isAllowlistUpdate
-                            ? 'text-blue-400'
+                      className={
+                        isAllowlistUpdate || isWithdrawalCancelled || isVaultStatusEvent
+                          ? 'text-blue-400'
+                          : isWithdrawalRequested
+                            ? 'text-amber-400'
                             : isDeposit
                               ? 'text-green-400'
                               : 'text-red-400'
-                        }
+                      }
                       >
-                        {isAllowlistUpdate
-                          ? tx.args.allowed
-                            ? 'CVT Allowed'
-                            : 'CVT Removed'
-                          : `${isDeposit ? '+' : '-'}${amount} ${isETH ? 'ETH' : 'CVT'}`}
+                        {tx.eventName === 'Paused'
+                          ? 'Emergency Pause Activated'
+                          : tx.eventName === 'Unpaused'
+                            ? 'Normal Operation Restored'
+                            : isAllowlistUpdate
+                              ? tx.args.allowed
+                                ? 'CVT Allowed'
+                                : 'CVT Removed'
+                              : isWithdrawalCancelled
+                                ? 'Request Cancelled'
+                                : isWithdrawalRequested
+                                  ? `Pending: ${amount} ${assetName}`
+                                  : `${isDeposit ? '+' : '-'}${amount} ${assetName}`}
                       </span>
                     </div>
-        
+
                     <div className="mt-2 space-y-1 text-sm text-slate-400">
                       <p>Block: {tx.blockNumber?.toString()}</p>
-                    
+
                       <p>
                         Date: {new Date(tx.timestamp * 1000).toLocaleString()}
                       </p>
-                    
-                      {tx.args.account && (
+
+                      {(tx.args.account || tx.args.owner) && (
                         <p className="break-all">
-                          Wallet: {tx.args.account}
+                          Wallet: {tx.args.account || tx.args.owner}
                         </p>
                       )}
-                    
+
                       <p className="break-all">
                         Hash: {tx.transactionHash?.slice(0, 10)}...
                         {tx.transactionHash?.slice(-8)}
                       </p>
                     </div>
-        
+
                     <a
                       href={`https://sepolia.etherscan.io/tx/${tx.transactionHash}`}
                       target="_blank"
@@ -521,7 +604,7 @@ function App() {
 
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">Deposit ETH</h2>
-        
+
           <input
             type="number"
             min="0"
@@ -531,7 +614,7 @@ function App() {
             onChange={(e) => setEthAmount(e.target.value)}
             className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white"
           />
-        
+
           <button
             onClick={handleEthDeposit}
             disabled={
@@ -547,13 +630,13 @@ function App() {
                 ? 'Confirming transaction...'
                 : 'Deposit ETH'}
           </button>
-        
+
           {depositSuccess && (
             <p className="mt-3 text-green-400">
               ETH deposit successful!
             </p>
           )}
-        
+
           {depositError && (
             <p className="mt-3 break-words text-red-400">
               {depositError.message}
@@ -577,20 +660,60 @@ function App() {
 
           <button
             onClick={handleEthWithdraw}
-            disabled={
-              !isOwner ||
-              isWithdrawing ||
-              isWithdrawConfirming ||
-              chain?.id !== 11155111
-            }
+              disabled={
+                !isOwner ||
+                isWithdrawalPending ||
+                isWithdrawalConfirming ||
+                chain?.id !== 11155111
+              }
             className="mt-4 w-full rounded-xl bg-red-600 p-3 font-semibold hover:bg-red-700 disabled:opacity-50"
           >
-            {isWithdrawing
-              ? 'Confirm in wallet...'
-              : isWithdrawConfirming
-                ? 'Confirming transaction...'
-                : 'Withdraw ETH'}
+            {isWithdrawalPending
+              ? 'Requesting...'
+              : isWithdrawalConfirming
+                ? 'Confirming...'
+                : 'Request ETH Withdrawal'}
           </button>
+
+          {pendingEthWithdrawal && pendingEthWithdrawal[0] > 0n && (
+            <div>
+              <p>
+                Pending ETH withdrawal: {formatEther(pendingEthWithdrawal[0])} ETH
+              </p>
+
+              <p>
+                Executable at:{' '}
+                {new Date(
+                  Number(pendingEthWithdrawal[1]) * 1000
+                ).toLocaleString()}
+              </p>
+
+              <button
+                onClick={handleExecuteEthWithdrawal}
+                disabled={
+                  !isOwner ||
+                  isWithdrawalPending ||
+                  isWithdrawalConfirming ||
+                  chain?.id !== 11155111 ||
+                  BigInt(currentTime) < pendingEthWithdrawal[1]
+                }
+              >
+                Execute ETH Withdrawal
+              </button>
+
+              <button
+                onClick={handleCancelEthWithdrawal}
+                disabled={
+                  !isOwner ||
+                  isWithdrawalPending ||
+                  isWithdrawalConfirming ||
+                  chain?.id !== 11155111
+                }
+              >
+                Cancel ETH Withdrawal
+              </button>
+            </div>
+          )}
 
           {!isOwner && (
             <p className="mt-3 text-amber-400">
@@ -598,15 +721,15 @@ function App() {
             </p>
           )}
 
-          {withdrawSuccess && (
+          {withdrawalSuccess && withdrawalType === 'ETH' && (
             <p className="mt-3 text-green-400">
               ETH withdrawal successful!
             </p>
           )}
 
-          {withdrawError && (
+          {withdrawalError && withdrawalType === 'ETH' && (
             <p className="mt-3 break-words text-red-400">
-              {withdrawError.message}
+              {withdrawalError.message}
             </p>
           )}
         </section>
@@ -720,18 +843,59 @@ function App() {
             onClick={handleCvtWithdraw}
             disabled={
               !isOwner ||
-              isTokenWithdrawing ||
-              isTokenWithdrawConfirming ||
+              isWithdrawalPending ||
+              isWithdrawalConfirming ||
               chain?.id !== 11155111
             }
             className="mt-4 w-full rounded-xl bg-red-600 p-3 font-semibold hover:bg-red-700 disabled:opacity-50"
           >
-            {isTokenWithdrawing
-              ? 'Confirm in wallet...'
-              : isTokenWithdrawConfirming
-                ? 'Confirming withdrawal...'
-                : 'Withdraw CVT'}
+            {isWithdrawalPending
+              ? 'Requesting...'
+              : isWithdrawalConfirming
+                ? 'Confirming...'
+                : 'Request CVT Withdrawal'}
           </button>
+
+          {pendingCvtWithdrawal && pendingCvtWithdrawal[0] > 0n && (
+            <div>
+              <p>
+                Pending CVT withdrawal:{' '}
+                {formatUnits(pendingCvtWithdrawal[0], 18)} CVT
+              </p>
+
+              <p>
+                Executable at:{' '}
+                {new Date(
+                  Number(pendingCvtWithdrawal[1]) * 1000
+                ).toLocaleString()}
+              </p>
+
+              <button
+                onClick={handleExecuteCvtWithdrawal}
+                disabled={
+                  !isOwner ||
+                  isWithdrawalPending ||
+                  isWithdrawalConfirming ||
+                  chain?.id !== 11155111 ||
+                  BigInt(currentTime) < pendingCvtWithdrawal[1]
+                }
+              >
+                Execute CVT Withdrawal
+              </button>
+
+              <button
+                onClick={handleCancelCvtWithdrawal}
+                disabled={
+                  !isOwner ||
+                  isWithdrawalPending ||
+                  isWithdrawalConfirming ||
+                  chain?.id !== 11155111
+                }
+              >
+                Cancel CVT Withdrawal
+              </button>
+            </div>
+          )}
 
           {!isOwner && (
             <p className="mt-3 text-amber-400">
@@ -739,15 +903,15 @@ function App() {
             </p>
           )}
 
-          {tokenWithdrawSuccess && (
+          {withdrawalSuccess && withdrawalType === 'CVT' && (
             <p className="mt-3 text-green-400">
               CVT withdrawal successful!
             </p>
           )}
 
-          {tokenWithdrawError && (
+          {withdrawalError && withdrawalType === 'CVT' && (
             <p className="mt-3 break-words text-red-400">
-              {tokenWithdrawError.message}
+              {withdrawalError.message}
             </p>
           )}
         </section>
