@@ -25,6 +25,44 @@ import {
   ERC20_ABI,
 } from './contracts'
 
+function getWithdrawalStatus(
+  tx: any,
+  transactions: any[],
+): 'Pending' | 'Executed' | 'Cancelled' {
+  const matchingEvents = transactions
+    .filter((event) => {
+      const sameAsset =
+        event.args?.asset?.toLowerCase() ===
+        tx.args?.asset?.toLowerCase()
+
+      const sameOwner =
+        event.args?.owner?.toLowerCase() ===
+        tx.args?.owner?.toLowerCase()
+
+      const isLaterEvent =
+        event.blockNumber > tx.blockNumber
+
+      const isFinalEvent =
+        event.eventName === 'WithdrawalExecuted' ||
+        event.eventName === 'WithdrawalCancelled'
+
+      return sameAsset && sameOwner && isLaterEvent && isFinalEvent
+    })
+    .sort((a, b) => a.blockNumber - b.blockNumber)
+
+  const finalEvent = matchingEvents[0]
+
+  if (finalEvent?.eventName === 'WithdrawalExecuted') {
+    return 'Executed'
+  }
+
+  if (finalEvent?.eventName === 'WithdrawalCancelled') {
+    return 'Cancelled'
+  }
+
+  return 'Pending'
+}
+
 function isTimelockEventName(eventName: string) {
   return [
     'WithdrawalRequested',
@@ -512,9 +550,40 @@ function App() {
               <p className="mt-4 text-slate-400">No transactions found.</p>
             ) : (
             <div className="mt-5 space-y-4">
-              {transactions.map((tx, index) => {
+              {transactions
+                .filter((tx) => {
+                  const isWithdrawalEvent =
+                    tx.eventName === 'TokenWithdrawn' ||
+                    tx.eventName === 'ETHWithdrawn'
+
+                  if (!isWithdrawalEvent) return true
+
+                  return !transactions.some((event) => {
+                    if (event.eventName !== 'WithdrawalExecuted') return false
+
+                    if (
+                      event.transactionHash?.toLowerCase() !==
+                      tx.transactionHash?.toLowerCase()
+                    ) {
+                      return false
+                    }
+
+                    const asset = event.args?.asset?.toLowerCase()
+
+                    if (tx.eventName === 'ETHWithdrawn') {
+                      return asset === '0x0000000000000000000000000000000000000000'
+                    }
+
+                    return asset === tx.args?.token?.toLowerCase()
+                  })
+                })
+                .map((tx, index) => {
               const isWithdrawalRequested =
                 tx.eventName === 'WithdrawalRequested'
+
+                const withdrawalStatus = isWithdrawalRequested
+                  ? getWithdrawalStatus(tx, transactions)
+                  : null
 
               const isWithdrawalCancelled =
                 tx.eventName === 'WithdrawalCancelled'
@@ -628,7 +697,7 @@ function App() {
                               : isWithdrawalCancelled
                                 ? 'Request Cancelled'
                                 : isWithdrawalRequested
-                                  ? `Pending: ${amount} ${assetName}`
+                                 ? `${withdrawalStatus}: ${amount} ${assetName}`
                                   : `${isDeposit ? '+' : '-'}${amount} ${assetName}`}
                       </span>
                     </div>
