@@ -1,66 +1,174 @@
-## Foundry
+cd ~/projects/chainvault
 
-**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**
+cat > README.md <<'EOF'
+# ChainVault
 
-Foundry consists of:
+ChainVault is a security-focused, owner-controlled Ethereum vault built with Solidity and React. It allows anyone to deposit ETH and approved ERC-20 tokens while restricting withdrawals to the vault owner through a 24-hour timelock.
 
-- **Forge**: Ethereum testing framework (like Truffle, Hardhat and DappTools).
-- **Cast**: Swiss army knife for interacting with EVM smart contracts, sending transactions and getting chain data.
-- **Anvil**: Local Ethereum node, akin to Ganache, Hardhat Network.
-- **Chisel**: Fast, utilitarian, and verbose solidity REPL.
+The project is deployed and tested on the Ethereum Sepolia testnet.
 
-## Documentation
+## Features
 
-https://book.getfoundry.sh/
+- Anyone can deposit ETH.
+- Anyone can deposit allowlisted ERC-20 tokens.
+- Only the owner can request withdrawals.
+- Withdrawals have a 24-hour execution delay.
+- The owner can cancel pending withdrawals.
+- Emergency pause and unpause functionality.
+- Two-step ownership transfer.
+- Ownership renunciation is disabled.
+- Reentrancy protection.
+- Safe ERC-20 transfers using OpenZeppelin SafeERC20.
+- Transaction history through the backend API.
+- React dashboard with wallet connection and vault balances.
 
-## Usage
+## Architecture
 
-### Build
+ChainVault consists of three main components:
 
-```shell
-$ forge build
-```
+1. **Smart Contracts** — Manage deposits, token allowlisting, ownership, pausing, and timelocked withdrawals.
+2. **Frontend** — React dashboard for connecting a wallet and interacting with the vault.
+3. **Backend** — Express API that retrieves and decodes Sepolia transaction events.
 
-### Test
+## Technology Stack
 
-```shell
-$ forge test
-```
+### Smart Contracts
+- Solidity 0.8.26
+- Foundry
+- OpenZeppelin Contracts 5.6.1
 
-### Format
+### Frontend
+- React 19
+- TypeScript
+- Vite
+- Wagmi
+- Viem
+- TanStack Query
+- Tailwind CSS
 
-```shell
-$ forge fmt
-```
+### Backend
+- Node.js
+- Express 5
+- CORS
+- dotenv
 
-### Gas Snapshots
+### Network
+- Ethereum Sepolia Testnet
 
-```shell
-$ forge snapshot
-```
+## Sepolia Deployments
 
-### Anvil
+| Contract | Address |
+|---|---|
+| ChainVault | `0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8` |
+| Mock CVT Token | `0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8` |
 
-```shell
-$ anvil
-```
+Explorer links:
 
-### Deploy
+- [ChainVault on Sepolia Etherscan](https://sepolia.etherscan.io/address/0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8)
+- [CVT Token on Sepolia Etherscan](https://sepolia.etherscan.io/address/0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8)
 
-```shell
-$ forge script script/Counter.s.sol:CounterScript --rpc-url <your_rpc_url> --private-key <your_private_key>
-```
+## Getting Started
 
-### Cast
+### Prerequisites
 
-```shell
-$ cast <subcommand>
-```
+- Git
+- Foundry
+- Node.js and npm
+- MetaMask or another compatible wallet
+- Sepolia test ETH for testing transactions
 
-### Help
+### Clone the Repository
 
-```shell
-$ forge --help
-$ anvil --help
-$ cast --help
-```
+```bash
+git clone https://github.com/noshock/chainvault.git
+cd chainvault
+
+### Install Dependencies
+forge install
+cd frontend && npm install
+cd ../backend && npm install
+
+### Build Smart Contracts
+forge build
+
+Run Tests
+forge test
+
+Format Solidity
+forge fmt
+
+Environment Configuration
+Create a root .env file:
+SEPOLIA_RPC_URL=your_sepolia_rpc_url
+INITIAL_OWNER=your_owner_wallet_address
+
+
+Create a backend/.env file:
+ETHERSCAN_API_KEY=your_etherscan_api_key
+PORT=4000
+
+
+Never commit or share actual secret values, private keys, or passwords.
+Deploying the Smart Contract
+After configuring your environment and Foundry keystore:
+forge script script/DeployChainVault.s.sol:DeployChainVault \
+  --rpc-url sepolia \
+  --account chainvault-deployer \
+  --broadcast
+
+
+Running the Frontend
+cd frontend
+npm run dev
+
+
+Build the frontend:
+npm run build
+
+
+Running the Backend
+Open another terminal:
+cd ~/projects/chainvault/backend
+node server.js
+
+
+Backend API endpoint:
+GET /api/transactions
+
+
+The backend retrieves and decodes Sepolia transaction logs using the Etherscan API.
+Security Design
+- OpenZeppelin Ownable2Step for ownership transfers.
+- ReentrancyGuard for reentrancy protection.
+- SafeERC20 for ERC-20 interactions.
+- Pausable for emergency controls.
+- 24-hour withdrawal timelock.
+- Withdrawal cancellation.
+- Token balance-delta checks.
+- Ownership renunciation disabled.
+
+Important Limitations
+- ChainVault is owner-controlled. Depositors do not have individual balances or automatic refund rights.
+- Only allowlisted ERC-20 tokens are supported.
+- Fee-on-transfer and rebasing tokens are unsupported.
+- The current owner receives withdrawals.
+- Forced ETH transfers may not generate deposit events.
+- The project has not undergone a professional security audit.
+- Sepolia is a test network. Do not deposit real funds.
+
+Testing
+Run the complete Foundry test suite:
+forge test
+
+
+Check formatting:
+forge fmt --check
+
+
+Future Improvements
+- Professional smart contract security audit.
+- Expanded automated security testing.
+- Improved monitoring and observability.
+- Frontend accessibility improvements.
+License
+MIT
