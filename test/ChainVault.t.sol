@@ -6,6 +6,7 @@ import {ChainVault} from "../src/ChainVault.sol";
 import {ERC20Mock} from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 contract ChainVaultTest is Test {
     ChainVault vault;
@@ -502,6 +503,26 @@ contract ChainVaultTest is Test {
         assertEq(token.balanceOf(depositor), 100 ether);
     }
 
+    function test_FalseReturnTokenDepositReverts() public {
+        FalseReturnToken token = new FalseReturnToken();
+
+        vm.prank(owner);
+        vault.setTokenAllowed(address(token), true);
+
+        token.mint(depositor, 100 ether);
+
+        vm.startPrank(depositor);
+        token.approve(address(vault), 50 ether);
+
+        vm.expectRevert(abi.encodeWithSelector(SafeERC20.SafeERC20FailedOperation.selector, address(token)));
+
+        vault.depositToken(address(token), 50 ether);
+        vm.stopPrank();
+
+        assertEq(token.balanceOf(address(vault)), 0);
+        assertEq(token.balanceOf(depositor), 100 ether);
+    }
+
     function test_OwnerCanWithdrawToken() public {
         ERC20Mock token = new ERC20Mock();
 
@@ -705,23 +726,23 @@ contract ChainVaultTest is Test {
 
     function test_PendingETHWithdrawalCanBeExecutedByNewOwner() public {
         vm.deal(address(vault), 2 ether);
-    
+
         address newOwner = makeAddr("newOwner");
-    
+
         vm.prank(owner);
         vault.requestETHWithdrawal(1 ether);
-    
+
         vm.prank(owner);
         vault.transferOwnership(newOwner);
-    
+
         vm.prank(newOwner);
         vault.acceptOwnership();
-    
+
         vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
-    
+
         vm.prank(newOwner);
         vault.executeETHWithdrawal();
-    
+
         assertEq(newOwner.balance, 1 ether);
         assertEq(address(vault).balance, 1 ether);
     }
@@ -865,6 +886,39 @@ contract ChainVaultTest is Test {
         assertEq(address(vault).balance, 0);
         assertEq(owner.balance, amount);
     }
+
+    function test_MaliciousBalanceTokenCannotFakeWithdrawal() public {
+        MaliciousBalanceToken token = new MaliciousBalanceToken();
+
+        vm.prank(owner);
+        vault.setTokenAllowed(address(token), true);
+
+        token.mint(depositor, 100 ether);
+
+        vm.startPrank(depositor);
+        token.approve(address(vault), 50 ether);
+        vault.depositToken(address(token), 50 ether);
+        vm.stopPrank();
+
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+
+        token.setLieAboutBalance(true);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.InsufficientBalance.selector);
+        vault.executeTokenWithdrawal(address(token));
+
+        token.setLieAboutBalance(false);
+
+        assertEq(token.balanceOf(address(vault)), 50 ether);
+        assertEq(token.balanceOf(owner), 0);
+
+        (uint256 amount,) = vault.pendingWithdrawals(address(token));
+        assertEq(amount, 50 ether);
+    }
 }
 
 contract ReentrantToken is ERC20 {
@@ -915,6 +969,40 @@ contract FeeOnTransferToken is ERC20 {
         } else {
             super._update(from, to, value);
         }
+    }
+}
+
+contract FalseReturnToken is ERC20 {
+    constructor() ERC20("False Return Token", "FALSE") {}
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function transferFrom(address, address, uint256) public pure override returns (bool) {
+        return false;
+    }
+}
+
+contract MaliciousBalanceToken is ERC20 {
+    bool public lieAboutBalance;
+
+    constructor() ERC20("Malicious Balance Token", "MBT") {}
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function setLieAboutBalance(bool value) external {
+        lieAboutBalance = value;
+    }
+
+    function balanceOf(address account) public view override returns (uint256) {
+        if (lieAboutBalance) {
+            return 0;
+        }
+
+        return super.balanceOf(account);
     }
 }
 

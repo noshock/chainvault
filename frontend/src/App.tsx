@@ -5,7 +5,10 @@ import {
   useAccount,
   useBalance,
   useReadContract,
+  useReadContracts,
   useConnect,
+  useWriteContract,
+  useWaitForTransactionReceipt,
 } from 'wagmi'
 
 import {
@@ -22,10 +25,14 @@ import {
   ERC20_ABI,
 } from './contracts'
 
-import {
-  useWriteContract,
-  useWaitForTransactionReceipt,
-} from 'wagmi'
+function isTimelockEventName(eventName: string) {
+  return [
+    'WithdrawalRequested',
+    'WithdrawalCancelled',
+    'WithdrawalExecuted',
+  ].includes(eventName)
+}
+
 
 
 function App() {
@@ -46,6 +53,40 @@ function App() {
   const [transactions, setTransactions] = useState<any[]>([])
   const [isLoadingTransactions, setIsLoadingTransactions] = useState(false)
   const [transactionError, setTransactionError] = useState('')
+
+  const tokenAddresses = Array.from(
+    new Set(
+      transactions.flatMap((tx) => {
+        const token =
+          tx.args?.token ??
+          (isTimelockEventName(tx.eventName) ? tx.args?.asset : undefined)
+
+        return typeof token === 'string' &&
+          token.toLowerCase() !==
+            '0x0000000000000000000000000000000000000000'
+          ? [token as `0x${string}`]
+          : []
+      }),
+    ),
+  )
+
+  const { data: tokenMetadata } = useReadContracts({
+    contracts: tokenAddresses.flatMap((tokenAddress) => [
+      {
+        address: tokenAddress,
+        abi: ERC20_ABI,
+        functionName: 'symbol',
+      },
+      {
+        address: tokenAddress,
+        abi: ERC20_ABI,
+        functionName: 'decimals',
+      },
+    ]),
+    query: {
+      enabled: tokenAddresses.length > 0,
+    },
+  })
 
 
   async function fetchTransactions() {
@@ -504,13 +545,37 @@ function App() {
                   tx.eventName === 'Paused' ||
                   tx.eventName === 'Unpaused'
 
-              const amount = isAllowlistUpdate || isWithdrawalCancelled || isVaultStatusEvent
-                ? null
-                : isETH
-                  ? formatEther(BigInt(tx.args.amount))
-                  : formatUnits(BigInt(tx.args.amount), 18)
+                  const tokenAddress = tx.args.token ?? (isTimelockEvent ? tx.args.asset : undefined)
 
-              const assetName = isETH ? 'ETH' : 'CVT'
+                  const tokenIndex = tokenAddress
+                    ? tokenAddresses.findIndex(
+                        (token) => token.toLowerCase() === tokenAddress.toLowerCase(),
+                      )
+                    : -1
+
+                  const tokenSymbol =
+                    tokenIndex >= 0
+                      ? (tokenMetadata?.[tokenIndex * 2]?.result as string | undefined)
+                      : undefined
+
+                  const tokenDecimals =
+                    tokenIndex >= 0
+                      ? (tokenMetadata?.[tokenIndex * 2 + 1]?.result as number | undefined)
+                      : undefined
+
+                  const assetName = isETH
+                    ? 'ETH'
+                    : tokenSymbol ??
+                      (tokenAddress
+                        ? `${tokenAddress.slice(0, 6)}...${tokenAddress.slice(-4)}`
+                        : 'Token')
+
+                  const amount =
+                    isAllowlistUpdate || isWithdrawalCancelled || isVaultStatusEvent
+                      ? null
+                      : isETH
+                        ? formatEther(BigInt(tx.args.amount))
+                        : formatUnits(BigInt(tx.args.amount), tokenDecimals ?? 18)
 
               const title =
                tx.eventName === 'Paused'
@@ -522,9 +587,9 @@ function App() {
                   : tx.eventName === 'ETHWithdrawn'
                     ? 'ETH Withdrawal'
                     : tx.eventName === 'TokenDeposited'
-                      ? 'CVT Deposit'
+                      ? `${assetName} Deposit`
                       : tx.eventName === 'TokenWithdrawn'
-                        ? 'CVT Withdrawal'
+                        ? `${assetName} Withdrawal`
                         : isWithdrawalRequested
                           ? `${assetName} Withdrawal Requested`
                           : isWithdrawalCancelled
