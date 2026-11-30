@@ -1,6 +1,3 @@
-cd ~/projects/chainvault
-
-cat > README.md <<'EOF'
 # ChainVault
 
 ChainVault is a security-focused, owner-controlled Ethereum vault built with Solidity and React. It allows anyone to deposit ETH and approved ERC-20 tokens while restricting withdrawals to the vault owner through a 24-hour timelock.
