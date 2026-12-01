@@ -586,7 +586,7 @@ function App() {
   }
 
   const handleCancelWithdrawal = (which: Asset) => {
-    if (wrongNetwork || !isOwner) return
+    if (wrongNetwork || !(isOwner || isGuardian)) return
 
     setWithdrawalType(which)
 
@@ -616,6 +616,47 @@ function App() {
     abi: CHAINVAULT_ABI,
     functionName: 'owner',
   })
+
+  // Guardian and pause state. guardian() is undefined on vaults deployed
+  // before the guardian role existed; the UI then simply hides guardian bits.
+  const { data: vaultGuardian } = useReadContract({
+    address: CHAINVAULT_ADDRESS,
+    abi: CHAINVAULT_ABI,
+    functionName: 'guardian',
+  })
+
+  const { data: isPaused } = useReadContract({
+    address: CHAINVAULT_ADDRESS,
+    abi: CHAINVAULT_ABI,
+    functionName: 'paused',
+  })
+
+  const {
+    writeContract: writeAdmin,
+    data: adminHash,
+    isPending: isAdminPending,
+    error: adminError,
+    variables: adminVariables,
+  } = useWriteContract()
+
+  const { isLoading: isAdminConfirming, isSuccess: adminSuccess } =
+    useWaitForTransactionReceipt({ hash: adminHash })
+
+  useEffect(() => {
+    if (adminSuccess) {
+      refreshBalances()
+      void fetchTransactions()
+    }
+  }, [adminSuccess, refreshBalances, fetchTransactions])
+
+  const handleSetPaused = (pause: boolean) => {
+    if (wrongNetwork) return
+    writeAdmin({
+      address: CHAINVAULT_ADDRESS,
+      abi: CHAINVAULT_ABI,
+      functionName: pause ? 'pause' : 'unpause',
+    })
+  }
 
   const { data: vaultEth } = useReadContract({
     address: CHAINVAULT_ADDRESS,
@@ -663,6 +704,13 @@ function App() {
     !!address &&
     !!vaultOwner &&
     address.toLowerCase() === vaultOwner.toLowerCase()
+
+  const isGuardian =
+    !!address &&
+    !!vaultGuardian &&
+    address.toLowerCase() === vaultGuardian.toLowerCase()
+
+  const roleLabel = isOwner ? 'Owner' : isGuardian ? 'Guardian' : 'Visitor'
 
   // -------------------------------------------------------------------------
   // Connect screen
@@ -894,7 +942,7 @@ function App() {
               {wrongNetwork ? 'Wrong network' : 'Sepolia'}
             </span>
             <span className="hidden h-4 w-px bg-line-strong sm:block" />
-            <span className="text-ink-2">{isOwner ? 'Owner' : 'Visitor'}</span>
+            <span className="text-ink-2">{roleLabel}</span>
             <span
               className="rounded-lg border border-line bg-card px-3 py-1.5 font-mono text-ink"
               title={address}
@@ -923,6 +971,14 @@ function App() {
           <div className="mb-6 flex items-center gap-3 rounded-xl border border-neg/30 bg-neg/10 px-4 py-3 text-sm text-ink">
             <span className="size-1.5 rounded-full bg-neg" />
             Switch MetaMask to the Sepolia network to make transactions
+          </div>
+        )}
+
+        {isPaused && (
+          <div className="mb-6 flex items-center gap-3 rounded-xl border border-line-strong bg-raised px-4 py-3 text-sm text-ink">
+            <span className="size-1.5 rounded-full bg-neg" />
+            The vault is paused. Deposits and withdrawal execution are stopped
+            until the owner unpauses it
           </div>
         )}
 
@@ -1032,7 +1088,9 @@ function App() {
                             <Button
                               variant="secondary"
                               onClick={() => handleCancelWithdrawal(which)}
-                              disabled={!isOwner || busy || wrongNetwork}
+                              disabled={
+                                !(isOwner || isGuardian) || busy || wrongNetwork
+                              }
                             >
                               Cancel
                             </Button>
@@ -1347,7 +1405,32 @@ function App() {
                     tokenAllowed === undefined ? '…' : tokenAllowed ? 'Yes' : 'No'
                   }
                 />
-                <InfoRow label="Your role" value={isOwner ? 'Owner' : 'Visitor'} />
+                <InfoRow
+                  label="Status"
+                  value={
+                    isPaused === undefined ? (
+                      '…'
+                    ) : (
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className={`size-1.5 rounded-full ${isPaused ? 'bg-neg' : 'bg-pos'}`}
+                        />
+                        {isPaused ? 'Paused' : 'Active'}
+                      </span>
+                    )
+                  }
+                />
+                <InfoRow label="Your role" value={roleLabel} />
+                {vaultGuardian && (
+                  <InfoRow
+                    label="Guardian"
+                    value={
+                      <span className="font-mono text-[13px]" title={vaultGuardian}>
+                        {shortHex(vaultGuardian)}
+                      </span>
+                    }
+                  />
+                )}
                 <InfoRow
                   label="Contract"
                   value={
@@ -1366,6 +1449,44 @@ function App() {
                   }
                 />
               </dl>
+              {(isOwner || isGuardian) && isPaused !== undefined && (
+                <div className="border-t border-line px-5 py-4">
+                  {isPaused && !isOwner ? (
+                    <p className="text-[13px] leading-5 text-ink-3">
+                      Only the owner can unpause the vault
+                    </p>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      className="w-full"
+                      onClick={() => handleSetPaused(!isPaused)}
+                      disabled={isAdminPending || isAdminConfirming || wrongNetwork}
+                    >
+                      {isAdminPending
+                        ? 'Confirm in wallet…'
+                        : isAdminConfirming
+                          ? 'Confirming…'
+                          : isPaused
+                            ? 'Unpause vault'
+                            : 'Pause vault'}
+                    </Button>
+                  )}
+                  {!isPaused && (
+                    <p className="mt-2 text-[13px] leading-5 text-ink-3">
+                      Pausing stops deposits and withdrawal execution
+                    </p>
+                  )}
+                  <StatusLine
+                    success={adminSuccess}
+                    error={adminError}
+                    successText={
+                      adminVariables?.functionName === 'pause'
+                        ? 'Vault paused'
+                        : 'Vault unpaused'
+                    }
+                  />
+                </div>
+              )}
               <div className="flex gap-3 border-t border-line px-5 py-4 text-[13px] leading-5 text-ink-2">
                 <span className="mt-0.5 text-ink-3">
                   <InfoIcon />

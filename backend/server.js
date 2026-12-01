@@ -12,7 +12,7 @@ app.use(
 )
 app.use(express.json())
 
-const CONTRACT_ADDRESS = '0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8'
+const CONTRACT_ADDRESS = '0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7'
 const ETHERSCAN_API = 'https://api.etherscan.io/v2/api'
 
 function decodeLog(log) {
@@ -134,7 +134,7 @@ app.get('/api/transactions', async (req, res) => {
       module: 'logs',
       action: 'getLogs',
       address: CONTRACT_ADDRESS,
-      fromBlock: '12196830',
+      fromBlock: '12248982',
       toBlock: 'latest',
       page: '1',
       offset: '1000',

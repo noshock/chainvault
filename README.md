@@ -57,12 +57,12 @@ ChainVault consists of three main components:
 
 | Contract | Address |
 |---|---|
-| ChainVault | `0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8` |
+| ChainVault | `0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7` |
 | Mock CVT Token | `0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8` |
 
 Explorer links:
 
-- [ChainVault on Sepolia Etherscan](https://sepolia.etherscan.io/address/0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8)
+- [ChainVault on Sepolia Etherscan](https://sepolia.etherscan.io/address/0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7)
 - [CVT Token on Sepolia Etherscan](https://sepolia.etherscan.io/address/0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8)
 
 ## Getting Started
@@ -136,9 +136,23 @@ After configuring your environment and Foundry keystore:
 ```bash
 forge script script/DeployChainVault.s.sol:DeployChainVault \
   --rpc-url sepolia \
-  --account chainvault-deployer \
-  --broadcast
+  --account chainvault-owner \
+  --broadcast \
+  --gas-estimate-multiplier 800
 ```
+
+Sepolia currently charges about 13M gas to deploy ChainVault, while Foundry's local simulation estimates about 1.9M. Without the multiplier the deployment runs out of gas and fails. You only pay for the gas actually used.
+
+Then allowlist the CVT test token on the new vault:
+
+```bash
+cast send <VAULT_ADDRESS> "setTokenAllowed(address,bool)" \
+  0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8 true \
+  --rpc-url sepolia \
+  --account chainvault-owner
+```
+
+After deploying, update the vault address in `frontend/src/contracts.ts` and `backend/server.js`, and set `fromBlock` in `backend/server.js` to the deployment block.
 
 ## Running the Frontend
 
