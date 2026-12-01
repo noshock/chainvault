@@ -1,4 +1,4 @@
-import { createConfig, http } from 'wagmi'
+import { createConfig, fallback, http } from 'wagmi'
 import { sepolia } from 'wagmi/chains'
 import { injected, mock } from 'wagmi/connectors'
 
@@ -36,6 +36,15 @@ export const config = createConfig({
     ? [mock({ accounts: [previewAccount], features: { defaultConnected: true } })]
     : [injected()],
   transports: {
-    [sepolia.id]: http(rpcOverride),
+    // One public RPC is not enough: viem's default Sepolia endpoint rate-limits
+    // shared traffic, and when reads fail every wallet shows up as Visitor.
+    // fallback() moves on to the next endpoint whenever one errors.
+    [sepolia.id]: rpcOverride
+      ? http(rpcOverride)
+      : fallback([
+          http('https://ethereum-sepolia-rpc.publicnode.com'),
+          http('https://sepolia.gateway.tenderly.co'),
+          http(),
+        ]),
   },
 })
