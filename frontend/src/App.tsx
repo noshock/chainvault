@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useAccount,
   useBalance,
+  useBlock,
   useReadContract,
   useReadContracts,
   useConnect,
@@ -353,9 +354,10 @@ function App() {
   const queryClient = useQueryClient()
 
   const refreshBalances = useCallback(() => {
-    void queryClient.invalidateQueries({
-      queryKey: ['readContract'],
-    })
+    // Contract reads (vault balances, pending withdrawals) and the wallet's
+    // own ETH balance, which wagmi caches under a separate key.
+    void queryClient.invalidateQueries({ queryKey: ['readContract'] })
+    void queryClient.invalidateQueries({ queryKey: ['balance'] })
   }, [queryClient])
 
   const { address, isConnected, chain } = useAccount()
@@ -473,6 +475,11 @@ function App() {
 
     return () => clearInterval(timer)
   }, [])
+
+  // The contract checks block.timestamp, so never treat a withdrawal as
+  // unlocked before the chain does. Use whichever clock is further ahead.
+  const { data: latestBlock } = useBlock({ watch: true })
+  const now = Math.max(currentTime, Number(latestBlock?.timestamp ?? 0n))
 
   const {
     writeContract,
@@ -1031,12 +1038,12 @@ function App() {
                 <ul className="divide-y divide-line">
                   {pending.map(({ asset: which, data, amount }) => {
                     const executableAt = Number(data![1])
-                    const remaining = executableAt - currentTime
+                    const remaining = executableAt - now
                     const progress = Math.min(
                       1,
                       Math.max(
                         0,
-                        (currentTime - (executableAt - WITHDRAWAL_DELAY)) /
+                        (now - (executableAt - WITHDRAWAL_DELAY)) /
                           WITHDRAWAL_DELAY,
                       ),
                     )
@@ -1076,7 +1083,11 @@ function App() {
                             <Button
                               onClick={() => handleExecuteWithdrawal(which)}
                               disabled={
-                                !isOwner || busy || wrongNetwork || !ready
+                                !isOwner ||
+                                busy ||
+                                wrongNetwork ||
+                                !ready ||
+                                !!isPaused
                               }
                             >
                               {busy && isWithdrawalPending
@@ -1095,6 +1106,12 @@ function App() {
                               Cancel
                             </Button>
                           </div>
+                          {withdrawalType === which && withdrawalError && (
+                            <StatusLine
+                              error={withdrawalError}
+                              successText=""
+                            />
+                          )}
                         </div>
                       </li>
                     )
@@ -1290,7 +1307,9 @@ function App() {
                     <Button
                       className="mt-4 w-full"
                       onClick={handleEthDeposit}
-                      disabled={isDepositing || isConfirming || wrongNetwork}
+                      disabled={
+                        isDepositing || isConfirming || wrongNetwork || !!isPaused
+                      }
                     >
                       {isDepositing
                         ? 'Confirm in wallet…'
@@ -1330,7 +1349,8 @@ function App() {
                         disabled={
                           isTokenDepositing ||
                           isTokenDepositConfirming ||
-                          wrongNetwork
+                          wrongNetwork ||
+                          !!isPaused
                         }
                       >
                         <span className="font-mono opacity-50">2</span>
@@ -1355,6 +1375,12 @@ function App() {
                       successText="Deposit confirmed"
                     />
                   </>
+                )}
+
+                {mode === 'deposit' && isPaused && (
+                  <p className="mt-3 text-[13px] leading-5 text-ink-3">
+                    Deposits are stopped while the vault is paused
+                  </p>
                 )}
 
                 {mode === 'withdraw' && (

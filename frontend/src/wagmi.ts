@@ -2,18 +2,40 @@ import { createConfig, http } from 'wagmi'
 import { sepolia } from 'wagmi/chains'
 import { injected, mock } from 'wagmi/connectors'
 
-// Dev-only: open http://localhost:5173/?preview to view the dashboard as the
-// vault owner without a wallet extension. Read-only; it cannot sign anything.
+// Dev-only helpers, ignored in production builds:
+//   ?preview                 view the dashboard as the vault owner, no extension needed
+//   ?preview=0xAddress       view it as any address (for example the guardian)
+//   ?rpc=http://127.0.0.1:8545  read and send through a local fork (anvil)
+// The preview wallet holds no keys. On real Sepolia it cannot send anything; on an
+// anvil fork started with --auto-impersonate its transactions go through.
 const PREVIEW_OWNER = '0x5886B4CC06Bf32A8F51927552c7404467a8C8F19'
-export const isPreview =
-  import.meta.env.DEV && new URLSearchParams(window.location.search).has('preview')
+
+const params = import.meta.env.DEV
+  ? new URLSearchParams(window.location.search)
+  : new URLSearchParams()
+
+const previewParam = params.get('preview')
+export const isPreview = params.has('preview')
+const previewAccount = (
+  previewParam && /^0x[0-9a-fA-F]{40}$/.test(previewParam)
+    ? previewParam
+    : PREVIEW_OWNER
+) as `0x${string}`
+
+const rpcOverride = params.get('rpc') ?? undefined
+
+// The mock connector sends transactions to the chain's default RPC URL, so the
+// override has to replace that URL too, not only the read transport.
+const chain = rpcOverride
+  ? { ...sepolia, rpcUrls: { default: { http: [rpcOverride] } } }
+  : sepolia
 
 export const config = createConfig({
-  chains: [sepolia],
+  chains: [chain],
   connectors: isPreview
-    ? [mock({ accounts: [PREVIEW_OWNER], features: { defaultConnected: true } })]
+    ? [mock({ accounts: [previewAccount], features: { defaultConnected: true } })]
     : [injected()],
   transports: {
-    [sepolia.id]: http(),
+    [sepolia.id]: http(rpcOverride),
   },
 })

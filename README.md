@@ -250,6 +250,12 @@ Run the complete Foundry test suite:
 forge test
 ```
 
+Run the end-to-end fork tests against the deployed Sepolia vault (skipped when `SEPOLIA_RPC_URL` is not set):
+
+```bash
+SEPOLIA_RPC_URL=your_sepolia_rpc_url forge test --match-contract ChainVaultForkTest
+```
+
 Check formatting:
 
 ```bash
