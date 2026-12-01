@@ -8,6 +8,7 @@ The project is deployed and tested on the Ethereum Sepolia testnet.
 
 - Anyone can deposit ETH.
 - Anyone can deposit allowlisted ERC-20 tokens.
+- Anyone can claim 100 test CVT once every 24 hours from the built-in faucet.
 - Only the owner can request withdrawals.
 - Withdrawals have a 24-hour execution delay.
 - The owner can cancel pending withdrawals.
@@ -18,7 +19,7 @@ The project is deployed and tested on the Ethereum Sepolia testnet.
 - Reentrancy protection.
 - Safe ERC-20 transfers using OpenZeppelin SafeERC20.
 - Transaction history through the backend API.
-- React dashboard with wallet connection and vault balances.
+- React dashboard with wallet connection, vault balances and a one-click switch to Sepolia.
 
 ## Architecture
 
@@ -77,6 +78,12 @@ Explorer links:
 | Withdrawal delay | 24 hours |
 | Ownership transfer delay | 24 hours |
 | Guardian change delay | 24 hours |
+
+### Test token faucet
+
+The original CVT token (`0x1B07…a7e8`, `src/MockERC20.sol`) minted its whole supply to the retired owner wallet and cannot mint more, so visitors have no way to get it. `src/CVTFaucet.sol` replaces it: anyone can call `faucet()` to receive 100 CVT, at most once every 24 hours per address. It has no owner and no admin functions.
+
+The dashboard shows a **Get 100 test CVT** button under the CVT balance whenever the configured token has a faucet, and hides it otherwise.
 
 ### Previous deployment (retired)
 
@@ -173,6 +180,18 @@ cast send <VAULT_ADDRESS> "setTokenAllowed(address,bool)" \
 ```
 
 After deploying, update the vault address in `frontend/src/contracts.ts` and `backend/server.js`, and set `fromBlock` in `backend/server.js` to the deployment block.
+
+### Deploy the CVT faucet token
+
+```bash
+forge script script/DeployCVTFaucet.s.sol:DeployCVTFaucet   --rpc-url sepolia   --account chainvault-owner   --broadcast   --gas-estimate-multiplier 800
+```
+
+Allowlist it on the vault, then set `DEPLOYED_CVT_ADDRESS` in `frontend/src/contracts.ts` to the new address:
+
+```bash
+cast send 0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7 "setTokenAllowed(address,bool)"   <CVT_FAUCET_ADDRESS> true   --rpc-url sepolia   --account chainvault-owner
+```
 
 ### Verify the contract on Etherscan
 

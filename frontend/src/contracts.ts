@@ -1,8 +1,20 @@
 export const CHAINVAULT_ADDRESS =
   '0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7' as const
 
-export const CVT_TOKEN_ADDRESS =
+const DEPLOYED_CVT_ADDRESS =
   '0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8' as const
+
+// Dev-only: ?cvt=0xAddress points the app at another CVT token, for example
+// one deployed on a local anvil fork. Ignored in production builds.
+const cvtOverride = import.meta.env.DEV
+  ? new URLSearchParams(window.location.search).get('cvt')
+  : null
+
+export const CVT_TOKEN_ADDRESS = (
+  cvtOverride && /^0x[0-9a-fA-F]{40}$/.test(cvtOverride)
+    ? cvtOverride
+    : DEPLOYED_CVT_ADDRESS
+) as `0x${string}`
 
 
 // Generated from out/ChainVault.sol/ChainVault.json (forge build)
@@ -961,5 +973,36 @@ export const ERC20_ABI = [
     stateMutability: 'view',
     inputs: [],
     outputs: [{ name: '', type: 'string' }],
+  },
+] as const
+
+// CVTFaucet extras (src/CVTFaucet.sol). On a token without a faucet the
+// nextClaimAt read fails and the app hides the faucet button.
+export const CVT_FAUCET_ABI = [
+  {
+    type: 'function',
+    name: 'faucet',
+    stateMutability: 'nonpayable',
+    inputs: [],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'nextClaimAt',
+    stateMutability: 'view',
+    inputs: [{ name: 'account', type: 'address' }],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'FAUCET_AMOUNT',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    type: 'error',
+    name: 'FaucetCooldown',
+    inputs: [{ name: 'availableAt', type: 'uint256' }],
   },
 ] as const

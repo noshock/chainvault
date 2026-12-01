@@ -15,6 +15,7 @@ import {
   useReadContracts,
   useConnect,
   useDisconnect,
+  useSwitchChain,
   useWriteContract,
   useWaitForTransactionReceipt,
 } from 'wagmi'
@@ -25,6 +26,7 @@ import {
   CHAINVAULT_ADDRESS,
   CVT_TOKEN_ADDRESS,
   CHAINVAULT_ABI,
+  CVT_FAUCET_ABI,
   ERC20_ABI,
 } from './contracts'
 
@@ -511,6 +513,11 @@ function App() {
   ])
 
   const wrongNetwork = chain?.id !== SEPOLIA_ID
+  const {
+    switchChain,
+    isPending: isSwitching,
+    error: switchError,
+  } = useSwitchChain()
 
   function handleEthDeposit() {
     if (!ethAmount || Number(ethAmount) <= 0 || wrongNetwork) return
@@ -682,6 +689,42 @@ function App() {
     args: [address!],
     query: { enabled: !!address },
   })
+
+  // Faucet. If the CVT token has no faucet (an older deployment), this read
+  // fails, nextClaimAt stays undefined and the faucet button is hidden.
+  const { data: nextClaimAt } = useReadContract({
+    address: CVT_TOKEN_ADDRESS,
+    abi: CVT_FAUCET_ABI,
+    functionName: 'nextClaimAt',
+    args: [address!],
+    query: { enabled: !!address, retry: false },
+  })
+
+  const {
+    writeContract: writeFaucet,
+    data: faucetHash,
+    isPending: isFaucetPending,
+    error: faucetError,
+  } = useWriteContract()
+
+  const { isLoading: isFaucetConfirming, isSuccess: faucetSuccess } =
+    useWaitForTransactionReceipt({ hash: faucetHash })
+
+  useEffect(() => {
+    if (faucetSuccess) refreshBalances()
+  }, [faucetSuccess, refreshBalances])
+
+  const hasFaucet = nextClaimAt !== undefined
+  const faucetWait = hasFaucet ? Math.max(0, Number(nextClaimAt) - now) : 0
+
+  const handleFaucet = () => {
+    if (wrongNetwork) return
+    writeFaucet({
+      address: CVT_TOKEN_ADDRESS,
+      abi: CVT_FAUCET_ABI,
+      functionName: 'faucet',
+    })
+  }
 
   const { data: vaultCvt } = useReadContract({
     address: CHAINVAULT_ADDRESS,
@@ -979,9 +1022,26 @@ function App() {
 
       <div className="mx-auto max-w-[1280px] px-4 py-8 md:px-8">
         {wrongNetwork && (
-          <div className="mb-6 flex items-center gap-3 rounded-xl border border-neg/30 bg-neg/10 px-4 py-3 text-sm text-ink">
-            <span className="size-1.5 rounded-full bg-neg" />
-            Switch MetaMask to the Sepolia network to make transactions
+          <div className="mb-6 rounded-xl border border-neg/30 bg-neg/10 px-4 py-3 text-sm text-ink">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="size-1.5 rounded-full bg-neg" />
+              <span className="flex-1">
+                Your wallet is on another network. ChainVault runs on Sepolia
+              </span>
+              <Button
+                variant="secondary"
+                className="h-8 px-3 text-[13px]"
+                onClick={() => switchChain({ chainId: SEPOLIA_ID })}
+                disabled={isSwitching}
+              >
+                {isSwitching ? 'Check your wallet…' : 'Switch to Sepolia'}
+              </Button>
+            </div>
+            {switchError && (
+              <p className="mt-2 text-[13px] leading-5 text-neg">
+                {errorText(switchError)}
+              </p>
+            )}
           </div>
         )}
 
@@ -1010,6 +1070,40 @@ function App() {
                   value={vaultCvt !== undefined ? formatUnits(vaultCvt, 18) : undefined}
                   unit="CVT"
                   wallet={walletCvt !== undefined ? formatUnits(walletCvt, 18) : undefined}
+                  action={
+                    hasFaucet && (
+                      <div className="mt-4">
+                        <Button
+                          variant="secondary"
+                          className="h-8 px-3 text-[13px]"
+                          onClick={handleFaucet}
+                          disabled={
+                            faucetWait > 0 ||
+                            isFaucetPending ||
+                            isFaucetConfirming ||
+                            wrongNetwork
+                          }
+                        >
+                          {isFaucetPending
+                            ? 'Confirm in wallet…'
+                            : isFaucetConfirming
+                              ? 'Minting…'
+                              : faucetWait > 0
+                                ? `Next claim in ${formatRemaining(faucetWait)}`
+                                : 'Get 100 test CVT'}
+                        </Button>
+                        {faucetError ? (
+                          <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-neg">
+                            {errorText(faucetError)}
+                          </p>
+                        ) : faucetSuccess ? (
+                          <p className="mt-2 text-[13px] leading-5 text-pos">
+                            100 CVT added to your wallet
+                          </p>
+                        ) : null}
+                      </div>
+                    )
+                  }
                 />
               </div>
             </Panel>
@@ -1366,7 +1460,9 @@ function App() {
                       </Button>
                     </div>
                     <p className="mt-3 text-[13px] leading-5 text-ink-3">
-                      Approve the amount for the vault, then deposit it
+                      {walletCvt === 0n && hasFaucet
+                        ? 'You have no CVT yet. Get 100 free test CVT from the button under Vault CVT'
+                        : 'Approve the amount for the vault, then deposit it'}
                     </p>
                     <StatusLine
                       success={approvalSuccess && !tokenDepositSuccess}
@@ -1555,11 +1651,13 @@ function Holding({
   value,
   unit,
   wallet,
+  action,
 }: {
   label: string
   value?: string
   unit: string
   wallet?: string
+  action?: ReactNode
 }) {
   return (
     <div className="p-5 md:p-6">
@@ -1571,6 +1669,7 @@ function Holding({
       <p className="mt-3 font-mono text-[12px] text-ink-3 tabular-nums">
         Wallet {wallet !== undefined ? formatAmount(wallet) : '…'} {unit}
       </p>
+      {action}
     </div>
   )
 }
