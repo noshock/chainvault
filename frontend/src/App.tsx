@@ -29,6 +29,10 @@ import {
 } from './contracts'
 
 const SEPOLIA_ID = 11155111
+// Backend that serves the activity history. Set VITE_API_URL when deploying.
+const API_URL = (
+  import.meta.env.VITE_API_URL ?? 'http://localhost:4000'
+).replace(/\/+$/, '')
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 const WITHDRAWAL_DELAY = 24 * 60 * 60
 
@@ -376,7 +380,7 @@ function App() {
   } = useQuery({
     queryKey: ['transactions'],
     queryFn: async () => {
-      const response = await fetch('http://localhost:4000/api/transactions')
+      const response = await fetch(`${API_URL}/api/transactions`)
 
       if (!response.ok) {
         throw new Error(`API error: ${response.status}`)
@@ -1150,8 +1154,8 @@ function App() {
               {transactionQueryError ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-6">
                   <p className="text-sm text-ink-2">
-                    Unable to load activity. Check that the backend is running
-                    on port 4000
+                    Unable to load activity. The history service may be
+                    offline
                   </p>
                   <Button
                     variant="secondary"

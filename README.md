@@ -137,12 +137,15 @@ INITIAL_GUARDIAN=your_guardian_wallet_address
 
 The guardian must be a different wallet from the owner, ideally a separate key or hardware wallet.
 
-Create a `backend/.env` file:
+Create a `backend/.env` file (see `backend/.env.example`):
 
 ```env
 ETHERSCAN_API_KEY=your_etherscan_api_key
 PORT=4000
+CORS_ORIGIN=http://localhost:5173
 ```
+
+The frontend reads the backend address from `VITE_API_URL` and falls back to `http://localhost:4000`, so no frontend env file is needed for local development. See `frontend/.env.example`.
 
 > **Never commit or share actual secret values, private keys, or passwords.**
 
@@ -171,6 +174,21 @@ cast send <VAULT_ADDRESS> "setTokenAllowed(address,bool)" \
 
 After deploying, update the vault address in `frontend/src/contracts.ts` and `backend/server.js`, and set `fromBlock` in `backend/server.js` to the deployment block.
 
+### Verify the contract on Etherscan
+
+Verification publishes the source code on Etherscan so anyone can read it and confirm it matches the deployed bytecode:
+
+```bash
+forge verify-contract 0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7 \
+  src/ChainVault.sol:ChainVault \
+  --chain sepolia \
+  --constructor-args $(cast abi-encode "constructor(address,address)" \
+    0x5886B4CC06Bf32A8F51927552c7404467a8C8F19 \
+    0x80177937C42A366F50CaD4123B83c02328E5aDfF) \
+  --etherscan-api-key $ETHERSCAN_API_KEY \
+  --watch
+```
+
 ## Running the Frontend
 
 ```bash
@@ -190,16 +208,42 @@ Open another terminal from the repository root:
 
 ```bash
 cd backend
-node server.js
+npm start
 ```
 
-Backend API endpoint:
+Backend API endpoints:
 
 ```http
 GET /api/transactions
+GET /health
 ```
 
-The backend retrieves and decodes Sepolia transaction logs using the Etherscan API.
+The backend retrieves and decodes Sepolia transaction logs using the Etherscan API and caches the result for 15 seconds to stay within Etherscan's free rate limit.
+
+## Publishing the App
+
+The frontend and backend are hosted separately. Both have free tiers.
+
+### 1. Backend on Render
+
+1. In Render, choose **New > Blueprint** and select this repository. Render reads `render.yaml`.
+2. Enter the two secret values when asked:
+   - `ETHERSCAN_API_KEY`: your Etherscan key
+   - `CORS_ORIGIN`: your frontend URL, for example `https://chainvault.vercel.app` (you can update it after step 2)
+3. After the deploy, open `https://<your-service>.onrender.com/health`. It should return `{"ok":true}`.
+
+Free Render services sleep when idle, so the first request after a while can take up to a minute.
+
+### 2. Frontend on Vercel
+
+1. In Vercel, choose **Add New > Project** and import this repository.
+2. Set **Root Directory** to `frontend`. Vercel detects Vite automatically.
+3. Add the environment variable `VITE_API_URL` with your Render URL, for example `https://chainvault-api.onrender.com`.
+4. Deploy. Every push to `main` redeploys automatically.
+
+### 3. Connect the two
+
+Set `CORS_ORIGIN` on Render to your exact Vercel URL, without a trailing slash, and redeploy the backend. To allow several sites, separate them with commas.
 
 ## Security Design
 

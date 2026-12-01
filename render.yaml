@@ -1,0 +1,19 @@
+# Render Blueprint for the ChainVault backend.
+# In Render: New > Blueprint > pick this repository. You will be asked for the
+# two secret values below; they are never stored in the repository.
+services:
+  - type: web
+    name: chainvault-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ETHERSCAN_API_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false

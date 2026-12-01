@@ -5,12 +5,22 @@ const cors = require('cors')
 
 const app = express()
 
-app.use(
-  cors({
-    origin: ['http://localhost:5173', 'http://localhost:5174'],
-  }),
+// Websites allowed to call this API. Comma-separated, for example:
+// CORS_ORIGIN=https://chainvault.vercel.app,http://localhost:5173
+const allowedOrigins = (
+  process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174'
 )
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean)
+
+app.use(cors({ origin: allowedOrigins }))
 app.use(express.json())
+
+// Etherscan's free tier allows about 5 requests per second. Cache the decoded
+// history briefly so a busy public site does not hit that limit.
+const CACHE_MS = 15_000
+let cache = { at: 0, body: null }
 
 const CONTRACT_ADDRESS = '0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7'
 const ETHERSCAN_API = 'https://api.etherscan.io/v2/api'
@@ -121,8 +131,16 @@ function decodeLog(log) {
   }
 }
 
+app.get('/health', (req, res) => {
+  res.json({ ok: true })
+})
+
 app.get('/api/transactions', async (req, res) => {
   try {
+    if (cache.body && Date.now() - cache.at < CACHE_MS) {
+      return res.json(cache.body)
+    }
+
     if (!process.env.ETHERSCAN_API_KEY) {
       return res.status(500).json({
         error: 'Etherscan API key is missing',
@@ -150,7 +168,8 @@ app.get('/api/transactions', async (req, res) => {
 
     if (data.status === '0') {
       if (data.message === 'No records found') {
-        return res.json({ transactions: [] })
+        cache = { at: Date.now(), body: { transactions: [] } }
+        return res.json(cache.body)
       }
 
       throw new Error(data.result || data.message)
@@ -162,7 +181,8 @@ app.get('/api/transactions', async (req, res) => {
 
     const decodedTransactions = data.result.map(decodeLog).filter(Boolean)
 
-    res.json({ transactions: decodedTransactions })
+    cache = { at: Date.now(), body: { transactions: decodedTransactions } }
+    res.json(cache.body)
   } catch (error) {
     console.error('Transaction history error:', error.message)
 
@@ -175,5 +195,6 @@ app.get('/api/transactions', async (req, res) => {
 const PORT = process.env.PORT || 4000
 
 app.listen(PORT, () => {
-  console.log(`ChainVault API running on http://localhost:${PORT}`)
+  console.log(`ChainVault API listening on port ${PORT}`)
+  console.log(`Allowed origins: ${allowedOrigins.join(', ')}`)
 })
