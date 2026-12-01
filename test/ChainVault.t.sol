@@ -3,6 +3,7 @@ pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {ChainVault} from "../src/ChainVault.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ERC20Mock} from "@openzeppelin/contracts/mocks/token/ERC20Mock.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -14,9 +15,10 @@ contract ChainVaultTest is Test {
     address owner = makeAddr("owner");
     address attacker = makeAddr("attacker");
     address depositor = makeAddr("depositor");
+    address guardian = makeAddr("guardian");
 
     function setUp() public {
-        vault = new ChainVault(owner);
+        vault = new ChainVault(owner, guardian);
     }
 
     function test_OwnerCanPauseVault() public {
@@ -362,7 +364,7 @@ contract ChainVaultTest is Test {
 
     function test_ReentrancyAttackIsBlocked() public {
         ReentrantOwner maliciousOwner = new ReentrantOwner();
-        ChainVault targetVault = new ChainVault(address(maliciousOwner));
+        ChainVault targetVault = new ChainVault(address(maliciousOwner), guardian);
 
         maliciousOwner.setVault(targetVault);
 
@@ -621,6 +623,8 @@ contract ChainVaultTest is Test {
 
         assertEq(vault.owner(), owner);
 
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY());
+
         vm.prank(newOwner);
         vault.acceptOwnership();
 
@@ -642,8 +646,10 @@ contract ChainVaultTest is Test {
         vm.prank(owner);
         vault.transferOwnership(newOwner);
 
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY());
+
         vm.prank(attacker);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, attacker));
         vault.acceptOwnership();
 
         assertEq(vault.owner(), owner);
@@ -664,7 +670,7 @@ contract ChainVaultTest is Test {
 
     function test_ZeroAddressInitialOwnerReverts() public {
         vm.expectRevert();
-        new ChainVault(address(0));
+        new ChainVault(address(0), guardian);
     }
 
     function test_NewOwnerReceivesTokenWithdrawals() public {
@@ -683,6 +689,8 @@ contract ChainVaultTest is Test {
 
         vm.prank(owner);
         vault.transferOwnership(newOwner);
+
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY());
 
         vm.prank(newOwner);
         vault.acceptOwnership();
@@ -712,6 +720,8 @@ contract ChainVaultTest is Test {
         vm.prank(owner);
         vault.transferOwnership(newOwner);
 
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY());
+
         vm.prank(newOwner);
         vault.acceptOwnership();
 
@@ -734,6 +744,8 @@ contract ChainVaultTest is Test {
 
         vm.prank(owner);
         vault.transferOwnership(newOwner);
+
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY());
 
         vm.prank(newOwner);
         vault.acceptOwnership();
@@ -918,6 +930,340 @@ contract ChainVaultTest is Test {
 
         (uint256 amount,) = vault.pendingWithdrawals(address(token));
         assertEq(amount, 50 ether);
+    }
+
+    // ---------------------------------------------------------------
+    // Guardian role
+    // ---------------------------------------------------------------
+
+    function test_GuardianIsSetInConstructor() public view {
+        assertEq(vault.guardian(), guardian);
+    }
+
+    function test_ZeroAddressGuardianReverts() public {
+        vm.expectRevert(ChainVault.InvalidGuardian.selector);
+        new ChainVault(owner, address(0));
+    }
+
+    function test_GuardianCannotBeOwnerAtDeploy() public {
+        vm.expectRevert(ChainVault.InvalidGuardian.selector);
+        new ChainVault(owner, owner);
+    }
+
+    function test_GuardianCanPauseVault() public {
+        vm.prank(guardian);
+        vault.pause();
+
+        assertTrue(vault.paused());
+    }
+
+    function test_GuardianCannotUnpauseVault() public {
+        vm.prank(guardian);
+        vault.pause();
+
+        vm.prank(guardian);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, guardian));
+        vault.unpause();
+
+        assertTrue(vault.paused());
+    }
+
+    function test_GuardianCanCancelETHWithdrawal() public {
+        vm.deal(address(vault), 1 ether);
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.prank(guardian);
+        vault.cancelETHWithdrawal();
+
+        (, uint256 executableAt) = vault.pendingWithdrawals(address(0));
+        assertEq(executableAt, 0);
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.NoPendingWithdrawal.selector);
+        vault.executeETHWithdrawal();
+
+        assertEq(address(vault).balance, 1 ether);
+    }
+
+    function test_GuardianCanCancelTokenWithdrawal() public {
+        ERC20Mock token = new ERC20Mock();
+        token.mint(address(vault), 100 ether);
+
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 100 ether);
+
+        vm.prank(guardian);
+        vault.cancelTokenWithdrawal(address(token));
+
+        vm.warp(block.timestamp + vault.WITHDRAWAL_DELAY());
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.NoPendingWithdrawal.selector);
+        vault.executeTokenWithdrawal(address(token));
+
+        assertEq(token.balanceOf(address(vault)), 100 ether);
+    }
+
+    function test_StrangerCannotCancelWithdrawals() public {
+        vm.deal(address(vault), 1 ether);
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.prank(attacker);
+        vm.expectRevert(ChainVault.NotOwnerOrGuardian.selector);
+        vault.cancelETHWithdrawal();
+    }
+
+    function test_GuardianCannotMoveFunds() public {
+        vm.deal(address(vault), 1 ether);
+
+        vm.startPrank(guardian);
+
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, guardian));
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, guardian));
+        vault.executeETHWithdrawal();
+
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, guardian));
+        vault.transferOwnership(guardian);
+
+        vm.stopPrank();
+
+        assertEq(address(vault).balance, 1 ether);
+    }
+
+    // ---------------------------------------------------------------
+    // Timelocked ownership transfer
+    // ---------------------------------------------------------------
+
+    function test_OwnershipCannotBeAcceptedBeforeDelay() public {
+        address newOwner = makeAddr("newOwner");
+
+        vm.prank(owner);
+        vault.transferOwnership(newOwner);
+
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY() - 1);
+
+        vm.prank(newOwner);
+        vm.expectRevert(ChainVault.TimelockNotExpired.selector);
+        vault.acceptOwnership();
+
+        assertEq(vault.owner(), owner);
+    }
+
+    function test_OwnershipAcceptedAtExactDelayBoundary() public {
+        address newOwner = makeAddr("newOwner");
+
+        vm.prank(owner);
+        vault.transferOwnership(newOwner);
+
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY());
+
+        vm.prank(newOwner);
+        vault.acceptOwnership();
+
+        assertEq(vault.owner(), newOwner);
+        assertEq(vault.ownershipTransferExecutableAt(), 0);
+    }
+
+    function test_GuardianCanCancelOwnershipTransfer() public {
+        address newOwner = makeAddr("newOwner");
+
+        vm.prank(owner);
+        vault.transferOwnership(newOwner);
+
+        vm.prank(guardian);
+        vault.cancelOwnershipTransfer();
+
+        vm.warp(block.timestamp + vault.OWNERSHIP_TRANSFER_DELAY());
+
+        vm.prank(newOwner);
+        vm.expectRevert(ChainVault.NoPendingOwnershipTransfer.selector);
+        vault.acceptOwnership();
+
+        assertEq(vault.owner(), owner);
+    }
+
+    function test_StrangerCannotCancelOwnershipTransfer() public {
+        vm.prank(owner);
+        vault.transferOwnership(makeAddr("newOwner"));
+
+        vm.prank(attacker);
+        vm.expectRevert(ChainVault.NotGuardian.selector);
+        vault.cancelOwnershipTransfer();
+    }
+
+    function test_CannotTransferOwnershipToGuardian() public {
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.InvalidNewOwner.selector);
+        vault.transferOwnership(guardian);
+    }
+
+    function test_NewTransferRestartsOwnershipDelay() public {
+        address firstOwner = makeAddr("firstOwner");
+        address secondOwner = makeAddr("secondOwner");
+
+        vm.prank(owner);
+        vault.transferOwnership(firstOwner);
+
+        vm.warp(block.timestamp + 23 hours);
+
+        vm.prank(owner);
+        vault.transferOwnership(secondOwner);
+
+        vm.warp(block.timestamp + 1 hours);
+
+        vm.prank(secondOwner);
+        vm.expectRevert(ChainVault.TimelockNotExpired.selector);
+        vault.acceptOwnership();
+    }
+
+    // ---------------------------------------------------------------
+    // Guardian changes
+    // ---------------------------------------------------------------
+
+    function test_OwnerCanChangeGuardianAfterDelay() public {
+        address newGuardian = makeAddr("newGuardian");
+
+        vm.prank(owner);
+        vault.proposeGuardian(newGuardian);
+
+        vm.warp(block.timestamp + vault.GUARDIAN_CHANGE_DELAY() - 1);
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.TimelockNotExpired.selector);
+        vault.executeGuardianChange();
+
+        vm.warp(block.timestamp + 1);
+
+        vm.prank(owner);
+        vault.executeGuardianChange();
+
+        assertEq(vault.guardian(), newGuardian);
+        assertEq(vault.pendingGuardian(), address(0));
+        assertEq(vault.guardianChangeExecutableAt(), 0);
+    }
+
+    function test_GuardianCanVetoGuardianChange() public {
+        vm.prank(owner);
+        vault.proposeGuardian(makeAddr("newGuardian"));
+
+        vm.prank(guardian);
+        vault.cancelGuardianChange();
+
+        vm.warp(block.timestamp + vault.GUARDIAN_CHANGE_DELAY());
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.NoPendingGuardianChange.selector);
+        vault.executeGuardianChange();
+
+        assertEq(vault.guardian(), guardian);
+    }
+
+    function test_CannotProposeSecondGuardianChangeWhilePending() public {
+        vm.startPrank(owner);
+        vault.proposeGuardian(makeAddr("newGuardian"));
+
+        vm.expectRevert(ChainVault.GuardianChangeAlreadyPending.selector);
+        vault.proposeGuardian(makeAddr("otherGuardian"));
+        vm.stopPrank();
+    }
+
+    function test_InvalidGuardianProposalsRevert() public {
+        vm.startPrank(owner);
+
+        vm.expectRevert(ChainVault.InvalidGuardian.selector);
+        vault.proposeGuardian(address(0));
+
+        vm.expectRevert(ChainVault.InvalidGuardian.selector);
+        vault.proposeGuardian(owner);
+
+        vm.expectRevert(ChainVault.InvalidGuardian.selector);
+        vault.proposeGuardian(guardian);
+
+        vm.stopPrank();
+    }
+
+    function test_NonOwnerCannotProposeGuardian() public {
+        vm.prank(guardian);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, guardian));
+        vault.proposeGuardian(makeAddr("newGuardian"));
+    }
+
+    function test_GuardianCanRotateOwnKey() public {
+        address newGuardian = makeAddr("newGuardian");
+
+        vm.prank(owner);
+        vault.proposeGuardian(makeAddr("ownerPick"));
+
+        vm.prank(guardian);
+        vault.transferGuardian(newGuardian);
+
+        assertEq(vault.guardian(), newGuardian);
+        assertEq(vault.guardianChangeExecutableAt(), 0);
+
+        vm.prank(guardian);
+        vm.expectRevert(ChainVault.NotOwnerOrGuardian.selector);
+        vault.pause();
+    }
+
+    function test_StrangerCannotTransferGuardian() public {
+        vm.prank(attacker);
+        vm.expectRevert(ChainVault.NotGuardian.selector);
+        vault.transferGuardian(attacker);
+    }
+
+    function test_GuardianCannotTransferRoleToOwner() public {
+        vm.prank(guardian);
+        vm.expectRevert(ChainVault.InvalidGuardian.selector);
+        vault.transferGuardian(owner);
+    }
+
+    // ---------------------------------------------------------------
+    // Stolen owner key: guardian blocks every path to the funds
+    // ---------------------------------------------------------------
+
+    function test_GuardianBlocksStolenOwnerKey() public {
+        vm.deal(address(vault), 10 ether);
+        address thief = makeAddr("thief");
+
+        // The thief holds the owner key and tries all three routes.
+        vm.startPrank(owner);
+        vault.requestETHWithdrawal(10 ether);
+        vault.proposeGuardian(thief);
+        vault.transferOwnership(thief);
+        vm.stopPrank();
+
+        // The guardian sees the events and cancels each one.
+        vm.startPrank(guardian);
+        vault.cancelETHWithdrawal();
+        vault.cancelGuardianChange();
+        vault.cancelOwnershipTransfer();
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 24 hours);
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.NoPendingWithdrawal.selector);
+        vault.executeETHWithdrawal();
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.NoPendingGuardianChange.selector);
+        vault.executeGuardianChange();
+
+        vm.prank(thief);
+        vm.expectRevert(ChainVault.NoPendingOwnershipTransfer.selector);
+        vault.acceptOwnership();
+
+        assertEq(address(vault).balance, 10 ether);
+        assertEq(vault.owner(), owner);
+        assertEq(vault.guardian(), guardian);
     }
 }
 

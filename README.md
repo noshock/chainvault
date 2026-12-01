@@ -11,8 +11,9 @@ The project is deployed and tested on the Ethereum Sepolia testnet.
 - Only the owner can request withdrawals.
 - Withdrawals have a 24-hour execution delay.
 - The owner can cancel pending withdrawals.
+- A separate guardian can cancel withdrawals, ownership transfers and guardian changes, and pause the vault.
 - Emergency pause and unpause functionality.
-- Two-step ownership transfer.
+- Two-step ownership transfer with a 24-hour delay.
 - Ownership renunciation is disabled.
 - Reentrancy protection.
 - Safe ERC-20 transfers using OpenZeppelin SafeERC20.
@@ -114,7 +115,10 @@ Create a root `.env` file:
 ```env
 SEPOLIA_RPC_URL=your_sepolia_rpc_url
 INITIAL_OWNER=your_owner_wallet_address
+INITIAL_GUARDIAN=your_guardian_wallet_address
 ```
+
+The guardian must be a different wallet from the owner, ideally a separate key or hardware wallet.
 
 Create a `backend/.env` file:
 
@@ -177,12 +181,32 @@ The backend retrieves and decodes Sepolia transaction logs using the Etherscan A
 - Token balance-delta checks.
 - Ownership renunciation disabled.
 
+### Guardian
+
+The 24-hour timelock only helps if someone other than the owner can act during the delay. The guardian is that second key.
+
+| Action | Owner | Guardian |
+|---|---|---|
+| Request / execute withdrawals | ✅ | ❌ |
+| Cancel pending withdrawals | ✅ | ✅ |
+| Pause | ✅ | ✅ |
+| Unpause | ✅ | ❌ |
+| Start ownership transfer (accepted after 24h) | ✅ | ❌ |
+| Cancel pending ownership transfer | ✅ (`transferOwnership(address(0))`) | ✅ |
+| Propose new guardian (executed after 24h) | ✅ | ❌ |
+| Cancel pending guardian change | ✅ | ✅ |
+| Hand guardian role to a new key immediately | ❌ | ✅ |
+
+If the owner key is stolen, every route to the funds (withdrawal, ownership transfer, guardian swap) is delayed 24 hours and can be cancelled by the guardian. The guardian can never move funds.
+
 ## Important Limitations
 
 - ChainVault is owner-controlled. Depositors do not have individual balances or automatic refund rights.
 - Only allowlisted ERC-20 tokens are supported.
 - Fee-on-transfer and rebasing tokens are unsupported.
 - The current owner receives withdrawals.
+- The guardian can block withdrawals indefinitely. A compromised or lost guardian key can freeze the vault, but cannot steal from it.
+- The guardian only helps if someone watches the vault's events during the 24-hour window.
 - Forced ETH transfers may not generate deposit events.
 - The project has not undergone a professional security audit.
 - Sepolia is a test network. Do not deposit real funds.

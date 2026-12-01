@@ -7,10 +7,11 @@ import {ChainVault} from "../src/ChainVault.sol";
 contract DeployChainVault is Script {
     function run() external returns (ChainVault) {
         address initialOwner = vm.envAddress("INITIAL_OWNER");
+        address initialGuardian = vm.envAddress("INITIAL_GUARDIAN");
 
         vm.startBroadcast();
 
-        ChainVault vault = new ChainVault(initialOwner);
+        ChainVault vault = new ChainVault(initialOwner, initialGuardian);
 
         vm.stopBroadcast();
 

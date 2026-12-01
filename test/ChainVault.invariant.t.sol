@@ -16,7 +16,7 @@ contract ChainVaultHandler is Test {
     uint256 public totalTokenWithdrawn;
 
     constructor() {
-        vault = new ChainVault(address(this));
+        vault = new ChainVault(address(this), makeAddr("guardian"));
         token = new ERC20Mock();
 
         vault.setTokenAllowed(address(token), true);

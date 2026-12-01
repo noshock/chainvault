@@ -22,6 +22,16 @@ contract ChainVault is Ownable2Step, ReentrancyGuard, Pausable {
 
     mapping(address => PendingWithdrawal) public pendingWithdrawals;
 
+    uint256 public constant OWNERSHIP_TRANSFER_DELAY = 24 hours;
+    uint256 public constant GUARDIAN_CHANGE_DELAY = 24 hours;
+
+    /// @notice Can cancel withdrawals, ownership transfers and guardian changes, and pause the vault.
+    /// @dev The guardian can never move funds; a compromised guardian can only freeze the vault.
+    address public guardian;
+    address public pendingGuardian;
+    uint256 public guardianChangeExecutableAt;
+    uint256 public ownershipTransferExecutableAt;
+
     error ZeroDeposit();
     error ZeroWithdrawal();
     error InsufficientBalance();
@@ -35,6 +45,13 @@ contract ChainVault is Ownable2Step, ReentrancyGuard, Pausable {
     error WithdrawalAlreadyPending();
     error NoPendingWithdrawal();
     error TimelockNotExpired();
+    error NotGuardian();
+    error NotOwnerOrGuardian();
+    error InvalidGuardian();
+    error InvalidNewOwner();
+    error GuardianChangeAlreadyPending();
+    error NoPendingGuardianChange();
+    error NoPendingOwnershipTransfer();
 
     event ETHDeposited(address indexed depositor, uint256 amount);
 
@@ -52,9 +69,41 @@ contract ChainVault is Ownable2Step, ReentrancyGuard, Pausable {
 
     event WithdrawalExecuted(address indexed asset, address indexed owner, uint256 amount);
 
-    constructor(address initialOwner) Ownable(initialOwner) {}
+    event GuardianChangeProposed(address indexed currentGuardian, address indexed newGuardian, uint256 executableAt);
 
-    function pause() external onlyOwner {
+    event GuardianChangeCancelled(address indexed cancelledBy);
+
+    event GuardianChanged(address indexed previousGuardian, address indexed newGuardian);
+
+    event OwnershipTransferScheduled(address indexed newOwner, uint256 executableAt);
+
+    event OwnershipTransferCancelled(address indexed cancelledBy);
+
+    modifier onlyGuardian() {
+        if (msg.sender != guardian) {
+            revert NotGuardian();
+        }
+        _;
+    }
+
+    modifier onlyOwnerOrGuardian() {
+        if (msg.sender != owner() && msg.sender != guardian) {
+            revert NotOwnerOrGuardian();
+        }
+        _;
+    }
+
+    constructor(address initialOwner, address initialGuardian) Ownable(initialOwner) {
+        if (initialGuardian == address(0) || initialGuardian == initialOwner) {
+            revert InvalidGuardian();
+        }
+
+        guardian = initialGuardian;
+
+        emit GuardianChanged(address(0), initialGuardian);
+    }
+
+    function pause() external onlyOwnerOrGuardian {
         _pause();
     }
 
@@ -243,7 +292,7 @@ contract ChainVault is Ownable2Step, ReentrancyGuard, Pausable {
         }
     }
 
-    function cancelETHWithdrawal() external onlyOwner {
+    function cancelETHWithdrawal() external onlyOwnerOrGuardian {
         if (pendingWithdrawals[address(0)].executableAt == 0) {
             revert NoPendingWithdrawal();
         }
@@ -253,7 +302,7 @@ contract ChainVault is Ownable2Step, ReentrancyGuard, Pausable {
         emit WithdrawalCancelled(address(0), owner());
     }
 
-    function cancelTokenWithdrawal(address token) external onlyOwner {
+    function cancelTokenWithdrawal(address token) external onlyOwnerOrGuardian {
         if (token == address(0) || token.code.length == 0) {
             revert InvalidTokenAddress();
         }
@@ -265,6 +314,133 @@ contract ChainVault is Ownable2Step, ReentrancyGuard, Pausable {
         delete pendingWithdrawals[token];
 
         emit WithdrawalCancelled(token, owner());
+    }
+
+    /// @notice Starts a timelocked guardian change. The current guardian can veto it.
+    function proposeGuardian(address newGuardian) external onlyOwner {
+        if (newGuardian == address(0) || newGuardian == owner() || newGuardian == guardian) {
+            revert InvalidGuardian();
+        }
+
+        if (guardianChangeExecutableAt != 0) {
+            revert GuardianChangeAlreadyPending();
+        }
+
+        uint256 executableAt = block.timestamp + GUARDIAN_CHANGE_DELAY;
+
+        pendingGuardian = newGuardian;
+        guardianChangeExecutableAt = executableAt;
+
+        emit GuardianChangeProposed(guardian, newGuardian, executableAt);
+    }
+
+    function executeGuardianChange() external onlyOwner {
+        if (guardianChangeExecutableAt == 0) {
+            revert NoPendingGuardianChange();
+        }
+
+        if (block.timestamp < guardianChangeExecutableAt) {
+            revert TimelockNotExpired();
+        }
+
+        address newGuardian = pendingGuardian;
+
+        if (newGuardian == owner()) {
+            revert InvalidGuardian();
+        }
+
+        _clearPendingGuardian();
+        _setGuardian(newGuardian);
+    }
+
+    function cancelGuardianChange() external onlyOwnerOrGuardian {
+        if (guardianChangeExecutableAt == 0) {
+            revert NoPendingGuardianChange();
+        }
+
+        _clearPendingGuardian();
+
+        emit GuardianChangeCancelled(msg.sender);
+    }
+
+    /// @notice Lets the guardian hand its role to a new key immediately, e.g. for key rotation.
+    function transferGuardian(address newGuardian) external onlyGuardian {
+        if (newGuardian == address(0) || newGuardian == owner() || newGuardian == guardian) {
+            revert InvalidGuardian();
+        }
+
+        if (guardianChangeExecutableAt != 0) {
+            _clearPendingGuardian();
+
+            emit GuardianChangeCancelled(msg.sender);
+        }
+
+        _setGuardian(newGuardian);
+    }
+
+    /// @notice Starts a two-step ownership transfer that can only be accepted after a delay.
+    /// @dev Passing address(0) cancels any pending transfer, as in Ownable2Step.
+    function transferOwnership(address newOwner) public override onlyOwner {
+        if (newOwner != address(0) && newOwner == guardian) {
+            revert InvalidNewOwner();
+        }
+
+        super.transferOwnership(newOwner);
+
+        if (newOwner == address(0)) {
+            delete ownershipTransferExecutableAt;
+
+            emit OwnershipTransferCancelled(msg.sender);
+            return;
+        }
+
+        uint256 executableAt = block.timestamp + OWNERSHIP_TRANSFER_DELAY;
+
+        ownershipTransferExecutableAt = executableAt;
+
+        emit OwnershipTransferScheduled(newOwner, executableAt);
+    }
+
+    function acceptOwnership() public override {
+        if (ownershipTransferExecutableAt == 0) {
+            revert NoPendingOwnershipTransfer();
+        }
+
+        if (block.timestamp < ownershipTransferExecutableAt) {
+            revert TimelockNotExpired();
+        }
+
+        if (msg.sender == guardian) {
+            revert InvalidNewOwner();
+        }
+
+        delete ownershipTransferExecutableAt;
+
+        super.acceptOwnership();
+    }
+
+    /// @notice Lets the guardian block a pending ownership transfer. The owner must start a new one.
+    function cancelOwnershipTransfer() external onlyGuardian {
+        if (ownershipTransferExecutableAt == 0) {
+            revert NoPendingOwnershipTransfer();
+        }
+
+        delete ownershipTransferExecutableAt;
+
+        emit OwnershipTransferCancelled(msg.sender);
+    }
+
+    function _setGuardian(address newGuardian) private {
+        address previousGuardian = guardian;
+
+        guardian = newGuardian;
+
+        emit GuardianChanged(previousGuardian, newGuardian);
+    }
+
+    function _clearPendingGuardian() private {
+        delete pendingGuardian;
+        delete guardianChangeExecutableAt;
     }
 
     function renounceOwnership() public view override onlyOwner {
