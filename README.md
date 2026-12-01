@@ -4,6 +4,10 @@ ChainVault is a security-focused, owner-controlled Ethereum vault built with Sol
 
 The project is deployed and tested on the Ethereum Sepolia testnet.
 
+**Live app: [chainvault-olive.vercel.app](https://chainvault-olive.vercel.app)**
+
+To try it, connect MetaMask on Sepolia (the app offers a one-click network switch), get Sepolia ETH for gas from any Sepolia faucet, then click **Get 100 test CVT** and deposit ETH or CVT. The activity API runs on Render's free tier, so the first load after a quiet period can take up to a minute.
+
 ## Features
 
 - Anyone can deposit ETH.
