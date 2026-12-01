@@ -77,74 +77,108 @@ Explorer links:
 ### Clone the Repository
 
 ```bash
-git clone https://github.com/noshock/chainvault.git
+git clone --recurse-submodules https://github.com/noshock/chainvault.git
 cd chainvault
+```
 
 ### Install Dependencies
+
+```bash
 forge install
 cd frontend && npm install
 cd ../backend && npm install
+```
 
 ### Build Smart Contracts
+
+```bash
 forge build
+```
 
-Run Tests
+### Run Tests
+
+```bash
 forge test
+```
 
-Format Solidity
+### Format Solidity
+
+```bash
 forge fmt
+```
 
-Environment Configuration
-Create a root .env file:
+## Environment Configuration
+
+Create a root `.env` file:
+
+```env
 SEPOLIA_RPC_URL=your_sepolia_rpc_url
 INITIAL_OWNER=your_owner_wallet_address
+```
 
+Create a `backend/.env` file:
 
-Create a backend/.env file:
+```env
 ETHERSCAN_API_KEY=your_etherscan_api_key
 PORT=4000
+```
 
+> **Never commit or share actual secret values, private keys, or passwords.**
 
-Never commit or share actual secret values, private keys, or passwords.
-Deploying the Smart Contract
+## Deploying the Smart Contract
+
 After configuring your environment and Foundry keystore:
+
+```bash
 forge script script/DeployChainVault.s.sol:DeployChainVault \
   --rpc-url sepolia \
   --account chainvault-deployer \
   --broadcast
+```
 
+## Running the Frontend
 
-Running the Frontend
+```bash
 cd frontend
 npm run dev
-
+```
 
 Build the frontend:
+
+```bash
 npm run build
+```
 
+## Running the Backend
 
-Running the Backend
-Open another terminal:
-cd ~/projects/chainvault/backend
+Open another terminal from the repository root:
+
+```bash
+cd backend
 node server.js
-
+```
 
 Backend API endpoint:
-GET /api/transactions
 
+```http
+GET /api/transactions
+```
 
 The backend retrieves and decodes Sepolia transaction logs using the Etherscan API.
-Security Design
-- OpenZeppelin Ownable2Step for ownership transfers.
-- ReentrancyGuard for reentrancy protection.
-- SafeERC20 for ERC-20 interactions.
-- Pausable for emergency controls.
+
+## Security Design
+
+- OpenZeppelin `Ownable2Step` for ownership transfers.
+- `ReentrancyGuard` for reentrancy protection.
+- `SafeERC20` for ERC-20 interactions.
+- `Pausable` for emergency controls.
 - 24-hour withdrawal timelock.
 - Withdrawal cancellation.
 - Token balance-delta checks.
 - Ownership renunciation disabled.
 
-Important Limitations
+## Important Limitations
+
 - ChainVault is owner-controlled. Depositors do not have individual balances or automatic refund rights.
 - Only allowlisted ERC-20 tokens are supported.
 - Fee-on-transfer and rebasing tokens are unsupported.
@@ -153,19 +187,27 @@ Important Limitations
 - The project has not undergone a professional security audit.
 - Sepolia is a test network. Do not deposit real funds.
 
-Testing
-Run the complete Foundry test suite:
-forge test
+## Testing
 
+Run the complete Foundry test suite:
+
+```bash
+forge test
+```
 
 Check formatting:
+
+```bash
 forge fmt --check
+```
 
+## Future Improvements
 
-Future Improvements
 - Professional smart contract security audit.
 - Expanded automated security testing.
 - Improved monitoring and observability.
 - Frontend accessibility improvements.
-License
+
+## License
+
 MIT

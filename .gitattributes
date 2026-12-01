@@ -1,0 +1,2 @@
+# Keep Solidity files LF on every OS so `forge fmt --check` passes on Windows checkouts
+*.sol text eol=lf
