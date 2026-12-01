@@ -65,6 +65,23 @@ Explorer links:
 - [ChainVault on Sepolia Etherscan](https://sepolia.etherscan.io/address/0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7)
 - [CVT Token on Sepolia Etherscan](https://sepolia.etherscan.io/address/0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8)
 
+### Current vault configuration
+
+| Setting | Value |
+|---|---|
+| Owner | [`0x5886B4CC06Bf32A8F51927552c7404467a8C8F19`](https://sepolia.etherscan.io/address/0x5886B4CC06Bf32A8F51927552c7404467a8C8F19) |
+| Guardian | [`0x80177937C42A366F50CaD4123B83c02328E5aDfF`](https://sepolia.etherscan.io/address/0x80177937C42A366F50CaD4123B83c02328E5aDfF) |
+| Deployment block | `12248982` |
+| Deployment transaction | [`0x42d7…e13e`](https://sepolia.etherscan.io/tx/0x42d7594da75f92d37ef87e5e01adb9413b262ff879102f4eebacc7dbf069e13e) |
+| CVT allowlisted | Yes, in block `12248996` ([`0xf3d7…56ea`](https://sepolia.etherscan.io/tx/0xf3d7867361a8ae87f30ed4dc9fc6df0309e3051d80bc2ac715a92e33852456ea)) |
+| Withdrawal delay | 24 hours |
+| Ownership transfer delay | 24 hours |
+| Guardian change delay | 24 hours |
+
+### Previous deployment (retired)
+
+The first vault, [`0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8`](https://sepolia.etherscan.io/address/0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8), had a single owner and no guardian. Access to its owner key was lost, so its remaining 0.0009 test ETH can never be withdrawn and ownership can never be transferred. That is the contract working as designed, and it is the reason the guardian role and the ownership transfer timelock were added. The current vault replaces it, and the app no longer reads from it.
+
 ## Getting Started
 
 ### Prerequisites
