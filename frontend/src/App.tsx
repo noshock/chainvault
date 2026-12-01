@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useState, useEffect, useCallback } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   useAccount,
@@ -11,12 +11,7 @@ import {
   useWaitForTransactionReceipt,
 } from 'wagmi'
 
-import {
-  formatEther,
-  parseEther,
-  parseUnits,
-  formatUnits,
-} from 'viem'
+import { formatEther, parseEther, parseUnits, formatUnits } from 'viem'
 
 import {
   CHAINVAULT_ADDRESS,
@@ -32,15 +27,12 @@ function getWithdrawalStatus(
   const matchingEvents = transactions
     .filter((event) => {
       const sameAsset =
-        event.args?.asset?.toLowerCase() ===
-        tx.args?.asset?.toLowerCase()
+        event.args?.asset?.toLowerCase() === tx.args?.asset?.toLowerCase()
 
       const sameOwner =
-        event.args?.owner?.toLowerCase() ===
-        tx.args?.owner?.toLowerCase()
+        event.args?.owner?.toLowerCase() === tx.args?.owner?.toLowerCase()
 
-      const isLaterEvent =
-        event.blockNumber > tx.blockNumber
+      const isLaterEvent = event.blockNumber > tx.blockNumber
 
       const isFinalEvent =
         event.eventName === 'WithdrawalExecuted' ||
@@ -71,16 +63,14 @@ function isTimelockEventName(eventName: string) {
   ].includes(eventName)
 }
 
-
-
 function App() {
-    const queryClient = useQueryClient()
+  const queryClient = useQueryClient()
 
-    const refreshBalances = () => {
-      queryClient.invalidateQueries({
-        queryKey: ['readContract'],
-      })
-    }
+  const refreshBalances = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: ['readContract'],
+    })
+  }, [queryClient])
 
   const { address, isConnected, chain } = useAccount()
   const [ethAmount, setEthAmount] = useState('')
@@ -88,9 +78,31 @@ function App() {
   const [cvtDepositAmount, setCvtDepositAmount] = useState('')
   const [cvtWithdrawAmount, setCvtWithdrawAmount] = useState('')
   const { connect, connectors, isPending, error } = useConnect()
-  const [transactions, setTransactions] = useState<any[]>([])
-  const [isLoadingTransactions, setIsLoadingTransactions] = useState(false)
-  const [transactionError, setTransactionError] = useState('')
+  const {
+    data: transactions = [],
+    isFetching: isFetchingTransactions,
+    error: transactionQueryError,
+    refetch: fetchTransactions,
+  } = useQuery({
+    queryKey: ['transactions'],
+    queryFn: async () => {
+      const response = await fetch('http://localhost:4000/api/transactions')
+
+      if (!response.ok) {
+        throw new Error(`API error: ${response.status}`)
+      }
+
+      const data = await response.json()
+
+      return [...(data.transactions || [])].sort(
+        (a, b) => Number(b.blockNumber) - Number(a.blockNumber),
+      )
+    },
+  })
+
+  const transactionError = transactionQueryError
+    ? 'Unable to load transactions. Please check your backend server.'
+    : ''
 
   const tokenAddresses = Array.from(
     new Set(
@@ -100,8 +112,7 @@ function App() {
           (isTimelockEventName(tx.eventName) ? tx.args?.asset : undefined)
 
         return typeof token === 'string' &&
-          token.toLowerCase() !==
-            '0x0000000000000000000000000000000000000000'
+          token.toLowerCase() !== '0x0000000000000000000000000000000000000000'
           ? [token as `0x${string}`]
           : []
       }),
@@ -126,42 +137,6 @@ function App() {
     },
   })
 
-
-  async function fetchTransactions() {
-    try {
-      setIsLoadingTransactions(true)
-      setTransactionError('')
-
-      const response = await fetch(
-        'http://localhost:4000/api/transactions'
-      )
-
-      if (!response.ok) {
-        throw new Error(`API error: ${response.status}`)
-      }
-
-      const data = await response.json()
-
-      setTransactions(
-        [...(data.transactions || [])].sort(
-          (a, b) => Number(b.blockNumber) - Number(a.blockNumber)
-        )
-      )
-    } catch (error) {
-      console.error('Failed to fetch transactions:', error)
-      setTransactionError(
-        'Unable to load transactions. Please check your backend server.'
-      )
-      setTransactions([])
-    } finally {
-      setIsLoadingTransactions(false)
-    }
-  }
-
-  useEffect(() => {
-    void fetchTransactions()
-  }, [])
-
   const {
     writeContract: writeWithdrawal,
     data: withdrawalHash,
@@ -169,12 +144,10 @@ function App() {
     error: withdrawalError,
   } = useWriteContract()
 
-  const {
-    isLoading: isWithdrawalConfirming,
-    isSuccess: withdrawalSuccess,
-  } = useWaitForTransactionReceipt({
-    hash: withdrawalHash,
-  })
+  const { isLoading: isWithdrawalConfirming, isSuccess: withdrawalSuccess } =
+    useWaitForTransactionReceipt({
+      hash: withdrawalHash,
+    })
 
   const {
     writeContract: approveToken,
@@ -197,21 +170,17 @@ function App() {
     hash: tokenDepositHash,
   })
 
-  const {
-    isLoading: isApprovalConfirming,
-    isSuccess: approvalSuccess,
-  } = useWaitForTransactionReceipt({
-    hash: approvalHash,
-  })
+  const { isLoading: isApprovalConfirming, isSuccess: approvalSuccess } =
+    useWaitForTransactionReceipt({
+      hash: approvalHash,
+    })
   const [withdrawAmount, setWithdrawAmount] = useState('')
 
-  const [withdrawalType, setWithdrawalType] = useState<
-    'ETH' | 'CVT' | null
-  >(null)
-
-  const [currentTime, setCurrentTime] = useState(
-    Math.floor(Date.now() / 1000)
+  const [withdrawalType, setWithdrawalType] = useState<'ETH' | 'CVT' | null>(
+    null,
   )
+
+  const [currentTime, setCurrentTime] = useState(0)
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -228,26 +197,16 @@ function App() {
     error: depositError,
   } = useWriteContract()
 
-  const {
-    isLoading: isConfirming,
-    isSuccess: depositSuccess,
-  } = useWaitForTransactionReceipt({
-    hash: depositHash,
-  })
+  const { isLoading: isConfirming, isSuccess: depositSuccess } =
+    useWaitForTransactionReceipt({
+      hash: depositHash,
+    })
 
   useEffect(() => {
-    if (
-      depositSuccess ||
-      withdrawalSuccess ||
-      tokenDepositSuccess
-    ) {
+    if (depositSuccess || withdrawalSuccess || tokenDepositSuccess) {
       refreshBalances()
     }
-  }, [
-    depositSuccess,
-    withdrawalSuccess,
-    tokenDepositSuccess,
-  ])
+  }, [depositSuccess, withdrawalSuccess, tokenDepositSuccess, refreshBalances])
 
   function handleEthDeposit() {
     if (!ethAmount || Number(ethAmount) <= 0) {
@@ -281,10 +240,7 @@ function App() {
       address: CVT_TOKEN_ADDRESS,
       abi: ERC20_ABI,
       functionName: 'approve',
-      args: [
-        CHAINVAULT_ADDRESS,
-        parseUnits(cvtDepositAmount, 18),
-      ],
+      args: [CHAINVAULT_ADDRESS, parseUnits(cvtDepositAmount, 18)],
     })
   }
 
@@ -302,10 +258,7 @@ function App() {
       address: CHAINVAULT_ADDRESS,
       abi: CHAINVAULT_ABI,
       functionName: 'depositToken',
-      args: [
-        CVT_TOKEN_ADDRESS,
-        parseUnits(cvtDepositAmount, 18),
-      ],
+      args: [CVT_TOKEN_ADDRESS, parseUnits(cvtDepositAmount, 18)],
     })
   }
 
@@ -445,35 +398,31 @@ function App() {
     !!vaultOwner &&
     address.toLowerCase() === vaultOwner.toLowerCase()
 
- if (!isConnected) {
-  return (
-    <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-      <div className="rounded-2xl bg-slate-900 p-8 text-center">
-        <h1 className="text-3xl font-bold">ChainVault</h1>
+  if (!isConnected) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        <div className="rounded-2xl bg-slate-900 p-8 text-center">
+          <h1 className="text-3xl font-bold">ChainVault</h1>
 
-        <p className="mt-3 text-slate-400">
-          Connect your wallet to view your vault.
-        </p>
-
-        <button
-          onClick={() => connect({ connector: connectors[0] })}
-          disabled={isPending || !connectors[0]}
-          className="mt-6 rounded-lg bg-blue-600 px-6 py-3 font-semibold hover:bg-blue-500 disabled:opacity-50"
-        >
-          {isPending ? 'Connecting...' : 'Connect MetaMask'}
-        </button>
-
-        {error && (
-          <p className="mt-4 text-sm text-red-400">
-            {error.message}
+          <p className="mt-3 text-slate-400">
+            Connect your wallet to view your vault.
           </p>
-        )}
-      </div>
-    </main>
-  )
-}
 
+          <button
+            onClick={() => connect({ connector: connectors[0] })}
+            disabled={isPending || !connectors[0]}
+            className="mt-6 rounded-lg bg-blue-600 px-6 py-3 font-semibold hover:bg-blue-500 disabled:opacity-50"
+          >
+            {isPending ? 'Connecting...' : 'Connect MetaMask'}
+          </button>
 
+          {error && (
+            <p className="mt-4 text-sm text-red-400">{error.message}</p>
+          )}
+        </div>
+      </main>
+    )
+  }
 
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white">
@@ -500,55 +449,70 @@ function App() {
         <section className="mt-8 grid gap-5 md:grid-cols-2">
           <BalanceCard
             title="Wallet ETH"
-            value={walletEth ? `${Number(formatEther(walletEth.value)).toFixed(5)} ETH` : 'Loading...'}
+            value={
+              walletEth
+                ? `${Number(formatEther(walletEth.value)).toFixed(5)} ETH`
+                : 'Loading...'
+            }
           />
 
           <BalanceCard
             title="Vault ETH"
-            value={vaultEth !== undefined ? `${Number(formatEther(vaultEth)).toFixed(5)} ETH` : 'Loading...'}
+            value={
+              vaultEth !== undefined
+                ? `${Number(formatEther(vaultEth)).toFixed(5)} ETH`
+                : 'Loading...'
+            }
           />
 
           <BalanceCard
             title="Wallet CVT"
-            value={walletCvt !== undefined ? `${Number(formatUnits(walletCvt, 18)).toFixed(2)} CVT` : 'Loading...'}
+            value={
+              walletCvt !== undefined
+                ? `${Number(formatUnits(walletCvt, 18)).toFixed(2)} CVT`
+                : 'Loading...'
+            }
           />
 
           <BalanceCard
             title="Vault CVT"
-            value={vaultCvt !== undefined ? `${Number(formatUnits(vaultCvt, 18)).toFixed(2)} CVT` : 'Loading...'}
+            value={
+              vaultCvt !== undefined
+                ? `${Number(formatUnits(vaultCvt, 18)).toFixed(2)} CVT`
+                : 'Loading...'
+            }
           />
         </section>
-
-
 
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl font-semibold">Recent Transactions</h2>
 
             <button
-              onClick={fetchTransactions}
-              disabled={isLoadingTransactions}
+              type="button"
+              onClick={() => void fetchTransactions()}
+              disabled={isFetchingTransactions}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
             >
-              {isLoadingTransactions ? 'Refreshing...' : 'Refresh'}
+              {isFetchingTransactions ? 'Refreshing...' : 'Refresh'}
             </button>
           </div>
 
-            {isLoadingTransactions ? (
-              <p className="mt-4 text-slate-400">Loading transactions...</p>
-            ) : transactionError ? (
-              <div className="mt-4 rounded-lg border border-red-800 bg-red-950 p-4">
-                <p className="text-red-300">{transactionError}</p>
-                <button
-                  onClick={fetchTransactions}
-                  className="mt-3 rounded-lg bg-red-700 px-4 py-2 text-sm hover:bg-red-600"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : transactions.length === 0 ? (
-              <p className="mt-4 text-slate-400">No transactions found.</p>
-            ) : (
+          {isFetchingTransactions ? (
+            <p className="mt-4 text-slate-400">Loading transactions...</p>
+          ) : transactionError ? (
+            <div className="mt-4 rounded-lg border border-red-800 bg-red-950 p-4">
+              <p className="text-red-300">{transactionError}</p>
+              <button
+                onClick={() => void fetchTransactions()}
+                className="mt-3 rounded-lg bg-red-700 px-4 py-2 text-sm hover:bg-red-600"
+              >
+                Retry
+              </button>
+            </div>
+          ) : transactions.length === 0 ? (
+            <p className="mt-4 text-slate-400">No transactions found.</p>
+          ) : (
             <div className="mt-5 space-y-4">
               {transactions
                 .filter((tx) => {
@@ -571,167 +535,180 @@ function App() {
                     const asset = event.args?.asset?.toLowerCase()
 
                     if (tx.eventName === 'ETHWithdrawn') {
-                      return asset === '0x0000000000000000000000000000000000000000'
+                      return (
+                        asset === '0x0000000000000000000000000000000000000000'
+                      )
                     }
 
                     return asset === tx.args?.token?.toLowerCase()
                   })
                 })
                 .map((tx, index) => {
-              const isWithdrawalRequested =
-                tx.eventName === 'WithdrawalRequested'
+                  const isWithdrawalRequested =
+                    tx.eventName === 'WithdrawalRequested'
 
-                const withdrawalStatus = isWithdrawalRequested
-                  ? getWithdrawalStatus(tx, transactions)
-                  : null
+                  const withdrawalStatus = isWithdrawalRequested
+                    ? getWithdrawalStatus(tx, transactions)
+                    : null
 
-              const isWithdrawalCancelled =
-                tx.eventName === 'WithdrawalCancelled'
+                  const isWithdrawalCancelled =
+                    tx.eventName === 'WithdrawalCancelled'
 
-              const isWithdrawalExecuted =
-                tx.eventName === 'WithdrawalExecuted'
+                  const isWithdrawalExecuted =
+                    tx.eventName === 'WithdrawalExecuted'
 
-              const isTimelockEvent =
-                isWithdrawalRequested ||
-                isWithdrawalCancelled ||
-                isWithdrawalExecuted
+                  const isTimelockEvent =
+                    isWithdrawalRequested ||
+                    isWithdrawalCancelled ||
+                    isWithdrawalExecuted
 
-              const isETH =
-                tx.eventName === 'ETHDeposited' ||
-                tx.eventName === 'ETHWithdrawn' ||
-                (isTimelockEvent &&
-                  tx.args.asset?.toLowerCase() ===
-                    '0x0000000000000000000000000000000000000000')
+                  const isETH =
+                    tx.eventName === 'ETHDeposited' ||
+                    tx.eventName === 'ETHWithdrawn' ||
+                    (isTimelockEvent &&
+                      tx.args.asset?.toLowerCase() ===
+                        '0x0000000000000000000000000000000000000000')
 
-              const isDeposit =
-                tx.eventName === 'ETHDeposited' ||
-                tx.eventName === 'TokenDeposited'
+                  const isDeposit =
+                    tx.eventName === 'ETHDeposited' ||
+                    tx.eventName === 'TokenDeposited'
 
-              const isAllowlistUpdate =
-                tx.eventName === 'TokenAllowlistUpdated'
+                  const isAllowlistUpdate =
+                    tx.eventName === 'TokenAllowlistUpdated'
 
-                const isVaultStatusEvent =
-                  tx.eventName === 'Paused' ||
-                  tx.eventName === 'Unpaused'
+                  const isVaultStatusEvent =
+                    tx.eventName === 'Paused' || tx.eventName === 'Unpaused'
 
-                  const tokenAddress = tx.args.token ?? (isTimelockEvent ? tx.args.asset : undefined)
+                  const tokenAddress =
+                    tx.args.token ??
+                    (isTimelockEvent ? tx.args.asset : undefined)
 
                   const tokenIndex = tokenAddress
                     ? tokenAddresses.findIndex(
-                        (token) => token.toLowerCase() === tokenAddress.toLowerCase(),
+                        (token) =>
+                          token.toLowerCase() === tokenAddress.toLowerCase(),
                       )
                     : -1
 
                   const tokenSymbol =
                     tokenIndex >= 0
-                      ? (tokenMetadata?.[tokenIndex * 2]?.result as string | undefined)
+                      ? (tokenMetadata?.[tokenIndex * 2]?.result as
+                          string | undefined)
                       : undefined
 
                   const tokenDecimals =
                     tokenIndex >= 0
-                      ? (tokenMetadata?.[tokenIndex * 2 + 1]?.result as number | undefined)
+                      ? (tokenMetadata?.[tokenIndex * 2 + 1]?.result as
+                          number | undefined)
                       : undefined
 
                   const assetName = isETH
                     ? 'ETH'
-                    : tokenSymbol ??
+                    : (tokenSymbol ??
                       (tokenAddress
                         ? `${tokenAddress.slice(0, 6)}...${tokenAddress.slice(-4)}`
-                        : 'Token')
+                        : 'Token'))
 
                   const amount =
-                    isAllowlistUpdate || isWithdrawalCancelled || isVaultStatusEvent
+                    isAllowlistUpdate ||
+                    isWithdrawalCancelled ||
+                    isVaultStatusEvent
                       ? null
                       : isETH
                         ? formatEther(BigInt(tx.args.amount))
-                        : formatUnits(BigInt(tx.args.amount), tokenDecimals ?? 18)
+                        : formatUnits(
+                            BigInt(tx.args.amount),
+                            tokenDecimals ?? 18,
+                          )
 
-              const title =
-               tx.eventName === 'Paused'
-                ? 'Vault Paused'
-                : tx.eventName === 'Unpaused'
-                  ? 'Vault Unpaused'
-                  : tx.eventName === 'ETHDeposited'
-                  ? 'ETH Deposit'
-                  : tx.eventName === 'ETHWithdrawn'
-                    ? 'ETH Withdrawal'
-                    : tx.eventName === 'TokenDeposited'
-                      ? `${assetName} Deposit`
-                      : tx.eventName === 'TokenWithdrawn'
-                        ? `${assetName} Withdrawal`
-                        : isWithdrawalRequested
-                          ? `${assetName} Withdrawal Requested`
-                          : isWithdrawalCancelled
-                            ? `${assetName} Withdrawal Cancelled`
-                            : isWithdrawalExecuted
-                              ? `${assetName} Withdrawal Executed`
-                              : 'Token Allowlist Updated'
-
-                return (
-                  <div
-                    key={`${tx.transactionHash}-${index}`}
-                    className="rounded-xl border border-slate-800 p-4"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="font-semibold">{title}</span>
-
-                      <span
-                      className={
-                        isAllowlistUpdate || isWithdrawalCancelled || isVaultStatusEvent
-                          ? 'text-blue-400'
-                          : isWithdrawalRequested
-                            ? 'text-amber-400'
-                            : isDeposit
-                              ? 'text-green-400'
-                              : 'text-red-400'
-                      }
-                      >
-                        {tx.eventName === 'Paused'
-                          ? 'Emergency Pause Activated'
-                          : tx.eventName === 'Unpaused'
-                            ? 'Normal Operation Restored'
-                            : isAllowlistUpdate
-                              ? tx.args.allowed
-                                ? 'CVT Allowed'
-                                : 'CVT Removed'
-                              : isWithdrawalCancelled
-                                ? 'Request Cancelled'
+                  const title =
+                    tx.eventName === 'Paused'
+                      ? 'Vault Paused'
+                      : tx.eventName === 'Unpaused'
+                        ? 'Vault Unpaused'
+                        : tx.eventName === 'ETHDeposited'
+                          ? 'ETH Deposit'
+                          : tx.eventName === 'ETHWithdrawn'
+                            ? 'ETH Withdrawal'
+                            : tx.eventName === 'TokenDeposited'
+                              ? `${assetName} Deposit`
+                              : tx.eventName === 'TokenWithdrawn'
+                                ? `${assetName} Withdrawal`
                                 : isWithdrawalRequested
-                                 ? `${withdrawalStatus}: ${amount} ${assetName}`
-                                  : `${isDeposit ? '+' : '-'}${amount} ${assetName}`}
-                      </span>
-                    </div>
+                                  ? `${assetName} Withdrawal Requested`
+                                  : isWithdrawalCancelled
+                                    ? `${assetName} Withdrawal Cancelled`
+                                    : isWithdrawalExecuted
+                                      ? `${assetName} Withdrawal Executed`
+                                      : 'Token Allowlist Updated'
 
-                    <div className="mt-2 space-y-1 text-sm text-slate-400">
-                      <p>Block: {tx.blockNumber?.toString()}</p>
-
-                      <p>
-                        Date: {new Date(tx.timestamp * 1000).toLocaleString()}
-                      </p>
-
-                      {(tx.args.account || tx.args.owner) && (
-                        <p className="break-all">
-                          Wallet: {tx.args.account || tx.args.owner}
-                        </p>
-                      )}
-
-                      <p className="break-all">
-                        Hash: {tx.transactionHash?.slice(0, 10)}...
-                        {tx.transactionHash?.slice(-8)}
-                      </p>
-                    </div>
-
-                    <a
-                      href={`https://sepolia.etherscan.io/tx/${tx.transactionHash}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-2 block break-all text-sm text-blue-400 hover:underline"
+                  return (
+                    <div
+                      key={`${tx.transactionHash}-${index}`}
+                      className="rounded-xl border border-slate-800 p-4"
                     >
-                      View transaction on Etherscan
-                    </a>
-                  </div>
-                )
-              })}
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-semibold">{title}</span>
+
+                        <span
+                          className={
+                            isAllowlistUpdate ||
+                            isWithdrawalCancelled ||
+                            isVaultStatusEvent
+                              ? 'text-blue-400'
+                              : isWithdrawalRequested
+                                ? 'text-amber-400'
+                                : isDeposit
+                                  ? 'text-green-400'
+                                  : 'text-red-400'
+                          }
+                        >
+                          {tx.eventName === 'Paused'
+                            ? 'Emergency Pause Activated'
+                            : tx.eventName === 'Unpaused'
+                              ? 'Normal Operation Restored'
+                              : isAllowlistUpdate
+                                ? tx.args.allowed
+                                  ? 'CVT Allowed'
+                                  : 'CVT Removed'
+                                : isWithdrawalCancelled
+                                  ? 'Request Cancelled'
+                                  : isWithdrawalRequested
+                                    ? `${withdrawalStatus}: ${amount} ${assetName}`
+                                    : `${isDeposit ? '+' : '-'}${amount} ${assetName}`}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 space-y-1 text-sm text-slate-400">
+                        <p>Block: {tx.blockNumber?.toString()}</p>
+
+                        <p>
+                          Date: {new Date(tx.timestamp * 1000).toLocaleString()}
+                        </p>
+
+                        {(tx.args.account || tx.args.owner) && (
+                          <p className="break-all">
+                            Wallet: {tx.args.account || tx.args.owner}
+                          </p>
+                        )}
+
+                        <p className="break-all">
+                          Hash: {tx.transactionHash?.slice(0, 10)}...
+                          {tx.transactionHash?.slice(-8)}
+                        </p>
+                      </div>
+
+                      <a
+                        href={`https://sepolia.etherscan.io/tx/${tx.transactionHash}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 block break-all text-sm text-blue-400 hover:underline"
+                      >
+                        View transaction on Etherscan
+                      </a>
+                    </div>
+                  )
+                })}
             </div>
           )}
         </section>
@@ -751,11 +728,7 @@ function App() {
 
           <button
             onClick={handleEthDeposit}
-            disabled={
-              isDepositing ||
-              isConfirming ||
-              chain?.id !== 11155111
-            }
+            disabled={isDepositing || isConfirming || chain?.id !== 11155111}
             className="mt-4 w-full rounded-xl bg-blue-600 p-3 font-semibold hover:bg-blue-700 disabled:opacity-50"
           >
             {isDepositing
@@ -766,9 +739,7 @@ function App() {
           </button>
 
           {depositSuccess && (
-            <p className="mt-3 text-green-400">
-              ETH deposit successful!
-            </p>
+            <p className="mt-3 text-green-400">ETH deposit successful!</p>
           )}
 
           {depositError && (
@@ -794,12 +765,12 @@ function App() {
 
           <button
             onClick={handleEthWithdraw}
-              disabled={
-                !isOwner ||
-                isWithdrawalPending ||
-                isWithdrawalConfirming ||
-                chain?.id !== 11155111
-              }
+            disabled={
+              !isOwner ||
+              isWithdrawalPending ||
+              isWithdrawalConfirming ||
+              chain?.id !== 11155111
+            }
             className="mt-4 w-full rounded-xl bg-red-600 p-3 font-semibold hover:bg-red-700 disabled:opacity-50"
           >
             {isWithdrawalPending
@@ -812,13 +783,14 @@ function App() {
           {pendingEthWithdrawal && pendingEthWithdrawal[0] > 0n && (
             <div>
               <p>
-                Pending ETH withdrawal: {formatEther(pendingEthWithdrawal[0])} ETH
+                Pending ETH withdrawal: {formatEther(pendingEthWithdrawal[0])}{' '}
+                ETH
               </p>
 
               <p>
                 Executable at:{' '}
                 {new Date(
-                  Number(pendingEthWithdrawal[1]) * 1000
+                  Number(pendingEthWithdrawal[1]) * 1000,
                 ).toLocaleString()}
               </p>
 
@@ -856,9 +828,7 @@ function App() {
           )}
 
           {withdrawalSuccess && withdrawalType === 'ETH' && (
-            <p className="mt-3 text-green-400">
-              ETH withdrawal successful!
-            </p>
+            <p className="mt-3 text-green-400">ETH withdrawal successful!</p>
           )}
 
           {withdrawalError && withdrawalType === 'ETH' && (
@@ -867,7 +837,6 @@ function App() {
             </p>
           )}
         </section>
-
 
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">CVT Token Approval</h2>
@@ -885,9 +854,7 @@ function App() {
           <button
             onClick={handleCvtApproval}
             disabled={
-              isApproving ||
-              isApprovalConfirming ||
-              chain?.id !== 11155111
+              isApproving || isApprovalConfirming || chain?.id !== 11155111
             }
             className="mt-4 w-full rounded-xl bg-indigo-600 p-3 font-semibold hover:bg-indigo-700 disabled:opacity-50"
           >
@@ -899,9 +866,7 @@ function App() {
           </button>
 
           {approvalSuccess && (
-            <p className="mt-3 text-green-400">
-              CVT approval successful!
-            </p>
+            <p className="mt-3 text-green-400">CVT approval successful!</p>
           )}
 
           {approvalError && (
@@ -910,7 +875,6 @@ function App() {
             </p>
           )}
         </section>
-
 
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">Deposit CVT</h2>
@@ -946,9 +910,7 @@ function App() {
           </button>
 
           {tokenDepositSuccess && (
-            <p className="mt-3 text-green-400">
-              CVT deposit successful!
-            </p>
+            <p className="mt-3 text-green-400">CVT deposit successful!</p>
           )}
 
           {tokenDepositError && (
@@ -957,7 +919,6 @@ function App() {
             </p>
           )}
         </section>
-
 
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-xl font-semibold">Withdraw CVT</h2>
@@ -1000,7 +961,7 @@ function App() {
               <p>
                 Executable at:{' '}
                 {new Date(
-                  Number(pendingCvtWithdrawal[1]) * 1000
+                  Number(pendingCvtWithdrawal[1]) * 1000,
                 ).toLocaleString()}
               </p>
 
@@ -1038,9 +999,7 @@ function App() {
           )}
 
           {withdrawalSuccess && withdrawalType === 'CVT' && (
-            <p className="mt-3 text-green-400">
-              CVT withdrawal successful!
-            </p>
+            <p className="mt-3 text-green-400">CVT withdrawal successful!</p>
           )}
 
           {withdrawalError && withdrawalType === 'CVT' && (
@@ -1058,11 +1017,16 @@ function App() {
               <span className="text-slate-400">Network:</span> Sepolia
             </p>
             <p>
-              <span className="text-slate-400">Token:</span> ChainVault Test Token (CVT)
+              <span className="text-slate-400">Token:</span> ChainVault Test
+              Token (CVT)
             </p>
             <p>
               <span className="text-slate-400">CVT allowlisted:</span>{' '}
-              {tokenAllowed === undefined ? 'Loading...' : tokenAllowed ? 'Yes' : 'No'}
+              {tokenAllowed === undefined
+                ? 'Loading...'
+                : tokenAllowed
+                  ? 'Yes'
+                  : 'No'}
             </p>
             <p>
               <span className="text-slate-400">Connected wallet role:</span>{' '}
@@ -1077,22 +1041,16 @@ function App() {
 
         <div className="mt-6 rounded-xl border border-amber-800 bg-amber-950 p-4 text-sm text-amber-200">
           <strong>Important:</strong> Deposits are controlled by the vault
-          owner. Individual depositors cannot independently withdraw or
-          recover their deposits. Only the current owner can withdraw funds.
-          Use testnet assets only.
+          owner. Individual depositors cannot independently withdraw or recover
+          their deposits. Only the current owner can withdraw funds. Use testnet
+          assets only.
         </div>
       </div>
     </main>
   )
 }
 
-function BalanceCard({
-  title,
-  value,
-}: {
-  title: string
-  value: string
-}) {
+function BalanceCard({ title, value }: { title: string; value: string }) {
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
       <p className="text-sm text-slate-400">{title}</p>

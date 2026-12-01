@@ -1,93 +1,116 @@
+require('dotenv').config()
 
-require('dotenv').config();
+const express = require('express')
+const cors = require('cors')
 
-const express = require('express');
-const cors = require('cors');
+const app = express()
 
-const app = express();
+app.use(
+  cors({
+    origin: ['http://localhost:5173', 'http://localhost:5174'],
+  }),
+)
+app.use(express.json())
 
-app.use(cors({
-  origin: [
-    'http://localhost:5173',
-    'http://localhost:5174'
-  ]
-}));
-app.use(express.json());
-
-const CONTRACT_ADDRESS = '0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8';
-const ETHERSCAN_API = 'https://api.etherscan.io/v2/api';
-
-
+const CONTRACT_ADDRESS = '0xe16d19cA12CFC8E8F191cB1018F9CeBB1C69E8f8'
+const ETHERSCAN_API = 'https://api.etherscan.io/v2/api'
 
 function decodeLog(log) {
-  const events = {
-    '0x6c703791f399558807424f489ccd811c72b4ff0b74af547264fad7c646776df0': 'ETHDeposited',
-    '0x94b2de810873337ed265c5f8cf98c9cffefa06b8607f9a2f1fbaebdfbcfbef1c': 'ETHWithdrawn',
-    '0x1da521c13439ac6ab125c52e0da7dd7de929f09e58aa0f89ebe3dbb12e63a52b': 'TokenAllowlistUpdated',
-    '0xf1444b5cad7ce70cb018d1b8edc8618fe303f3c7f034d8d572a6e27facbf2bef': 'TokenDeposited',
-    '0x8210728e7c071f615b840ee026032693858fbcd5e5359e67e438c890f59e5620': 'TokenWithdrawn',
-    '0x196e6601eb68141737e4636af773e3013089d698090efd395ba859863e1f2f9c': 'WithdrawalRequested',
-    '0x06788d6037cfde4c7d6701eaa3ddf0875dfe514ed5d6ea4ca14e36c24b107841': 'WithdrawalCancelled',
-    '0x121eb3d5e027dba2c931e672efb7d244364546af71aef554f4c26e802c143c9b': 'WithdrawalExecuted',
-    '0x62e78cea01bee320cd4e420270b5ea74000d11b0c9f74754ebdbfc544b05a258': 'Paused',
-    '0x5db9ee0a495bf2e6ff9c91a7834c1ba4fdd244a5e8aa4e537bd38aeae4b073aa': 'Unpaused',
-  };
-
-  const eventName = events[log.topics[0].toLowerCase()];
-  if (!eventName) return null;
-
-  const address = (topic) => {
-  if (typeof topic !== 'string') {
-    console.error('Missing topic for event:', eventName, log);
-    throw new Error(`Missing indexed address topic: ${eventName}`);
+  if (
+    !log ||
+    !Array.isArray(log.topics) ||
+    typeof log.topics[0] !== 'string' ||
+    typeof log.data !== 'string' ||
+    !/^0x([0-9a-fA-F]{2})*$/.test(log.data)
+  ) {
+    throw new Error('Malformed event log')
   }
 
-  return '0x' + topic.slice(-40);
-};
-  const dataWord = (index) =>
-    BigInt('0x' + log.data.slice(2 + index * 64, 2 + (index + 1) * 64)).toString();
+  const events = {
+    '0x6c703791f399558807424f489ccd811c72b4ff0b74af547264fad7c646776df0':
+      'ETHDeposited',
+    '0x94b2de810873337ed265c5f8cf98c9cffefa06b8607f9a2f1fbaebdfbcfbef1c':
+      'ETHWithdrawn',
+    '0x1da521c13439ac6ab125c52e0da7dd7de929f09e58aa0f89ebe3dbb12e63a52b':
+      'TokenAllowlistUpdated',
+    '0xf1444b5cad7ce70cb018d1b8edc8618fe303f3c7f034d8d572a6e27facbf2bef':
+      'TokenDeposited',
+    '0x8210728e7c071f615b840ee026032693858fbcd5e5359e67e438c890f59e5620':
+      'TokenWithdrawn',
+    '0x196e6601eb68141737e4636af773e3013089d698090efd395ba859863e1f2f9c':
+      'WithdrawalRequested',
+    '0x06788d6037cfde4c7d6701eaa3ddf0875dfe514ed5d6ea4ca14e36c24b107841':
+      'WithdrawalCancelled',
+    '0x121eb3d5e027dba2c931e672efb7d244364546af71aef554f4c26e802c143c9b':
+      'WithdrawalExecuted',
+    '0x62e78cea01bee320cd4e420270b5ea74000d11b0c9f74754ebdbfc544b05a258':
+      'Paused',
+    '0x5db9ee0a495bf2e6ff9c91a7834c1ba4fdd244a5e8aa4e537bd38aeae4b073aa':
+      'Unpaused',
+  }
 
-  let args = {};
+  const eventName = events[log.topics[0].toLowerCase()]
+  if (!eventName) return null
+
+  let args = {}
+
+  const address = (topic) => {
+    if (typeof topic !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(topic)) {
+      throw new Error(`Invalid indexed address topic: ${eventName}`)
+    }
+
+    return '0x' + topic.slice(-40)
+  }
+  const dataWord = (index) => {
+    const start = 2 + index * 64
+    const word = log.data.slice(start, start + 64)
+
+    if (!/^[0-9a-fA-F]{64}$/.test(word)) {
+      throw new Error(`Invalid event data: ${eventName}`)
+    }
+
+    return BigInt('0x' + word).toString()
+  }
 
   if (eventName === 'ETHDeposited' || eventName === 'ETHWithdrawn') {
     args = {
       account: address(log.topics[1]),
-      amount: BigInt(log.data).toString(),
-    };
+      amount: dataWord(0),
+    }
   } else if (eventName === 'TokenAllowlistUpdated') {
     args = {
       token: address(log.topics[1]),
-      allowed: BigInt(log.data) === 1n,
-    };
+      allowed: BigInt(dataWord(0)) === 1n,
+    }
   } else if (eventName === 'TokenDeposited' || eventName === 'TokenWithdrawn') {
     args = {
       token: address(log.topics[1]),
       account: address(log.topics[2]),
-      amount: BigInt(log.data).toString(),
-    };
+      amount: dataWord(0),
+    }
   } else if (eventName === 'WithdrawalRequested') {
     args = {
       asset: address(log.topics[1]),
       owner: address(log.topics[2]),
       amount: dataWord(0),
       executableAt: dataWord(1),
-    };
+    }
   } else if (eventName === 'WithdrawalCancelled') {
     args = {
       asset: address(log.topics[1]),
       owner: address(log.topics[2]),
-    };
+    }
   } else if (eventName === 'WithdrawalExecuted') {
     args = {
       asset: address(log.topics[1]),
       owner: address(log.topics[2]),
       amount: dataWord(0),
-    };
-} else if (eventName === 'Paused' || eventName === 'Unpaused') {
-  args = {
-    account: '0x' + log.data.slice(-40),
-  };
-}
+    }
+  } else if (eventName === 'Paused' || eventName === 'Unpaused') {
+    args = {
+      account: '0x' + log.data.slice(-40),
+    }
+  }
 
   return {
     eventName,
@@ -95,18 +118,15 @@ function decodeLog(log) {
     blockNumber: parseInt(log.blockNumber, 16),
     timestamp: parseInt(log.timeStamp, 16),
     transactionHash: log.transactionHash,
-  };
+  }
 }
-
-
-
 
 app.get('/api/transactions', async (req, res) => {
   try {
     if (!process.env.ETHERSCAN_API_KEY) {
       return res.status(500).json({
         error: 'Etherscan API key is missing',
-      });
+      })
     }
 
     const params = new URLSearchParams({
@@ -120,43 +140,40 @@ app.get('/api/transactions', async (req, res) => {
       offset: '1000',
       sort: 'desc',
       apikey: process.env.ETHERSCAN_API_KEY,
-    });
+    })
 
     const response = await fetch(`${ETHERSCAN_API}?${params}`, {
       signal: AbortSignal.timeout(15000),
-    });
+    })
 
-    const data = await response.json();
+    const data = await response.json()
 
     if (data.status === '0') {
       if (data.message === 'No records found') {
-        return res.json({ transactions: [] });
+        return res.json({ transactions: [] })
       }
 
-      throw new Error(data.result || data.message);
+      throw new Error(data.result || data.message)
     }
 
     if (!Array.isArray(data.result)) {
-      throw new Error('Unexpected Etherscan response');
+      throw new Error('Unexpected Etherscan response')
     }
 
-    const decodedTransactions = data.result
-      .map(decodeLog)
-      .filter(Boolean);
+    const decodedTransactions = data.result.map(decodeLog).filter(Boolean)
 
-    res.json({ transactions: decodedTransactions });
+    res.json({ transactions: decodedTransactions })
   } catch (error) {
-    console.error('Transaction history error:', error.message);
+    console.error('Transaction history error:', error.message)
 
     res.status(500).json({
       error: 'Could not fetch transaction history',
-    });
+    })
   }
-});
+})
 
-
-const PORT = process.env.PORT || 4000;
+const PORT = process.env.PORT || 4000
 
 app.listen(PORT, () => {
-  console.log(`ChainVault API running on http://localhost:${PORT}`);
-});
+  console.log(`ChainVault API running on http://localhost:${PORT}`)
+})
