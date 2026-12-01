@@ -59,12 +59,13 @@ ChainVault consists of three main components:
 | Contract | Address |
 |---|---|
 | ChainVault | `0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7` |
-| Mock CVT Token | `0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8` |
+| CVT Faucet Token | `0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE` |
+| Old CVT Token (retired) | `0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8` |
 
 Explorer links:
 
 - [ChainVault on Sepolia Etherscan](https://sepolia.etherscan.io/address/0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7)
-- [CVT Token on Sepolia Etherscan](https://sepolia.etherscan.io/address/0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8)
+- [CVT Faucet Token on Sepolia Etherscan](https://sepolia.etherscan.io/address/0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE)
 
 ### Current vault configuration
 
@@ -74,14 +75,16 @@ Explorer links:
 | Guardian | [`0x80177937C42A366F50CaD4123B83c02328E5aDfF`](https://sepolia.etherscan.io/address/0x80177937C42A366F50CaD4123B83c02328E5aDfF) |
 | Deployment block | `12248982` |
 | Deployment transaction | [`0x42d7…e13e`](https://sepolia.etherscan.io/tx/0x42d7594da75f92d37ef87e5e01adb9413b262ff879102f4eebacc7dbf069e13e) |
-| CVT allowlisted | Yes, in block `12248996` ([`0xf3d7…56ea`](https://sepolia.etherscan.io/tx/0xf3d7867361a8ae87f30ed4dc9fc6df0309e3051d80bc2ac715a92e33852456ea)) |
+| CVT faucet token | [`0xF4fc…f1eE`](https://sepolia.etherscan.io/address/0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE), deployed in block `12250253` ([`0xe3b3…3320`](https://sepolia.etherscan.io/tx/0xe3b3d1db4de50b12f4de194dc25899e300a7a9248a0a0d16c80e4f9c15433320)) |
+| CVT faucet allowlisted | Yes, in block `12250270` ([`0xda69…12be`](https://sepolia.etherscan.io/tx/0xda69bdb9c90834899e7ffad29776850510ce777985698f905c656c24b41a12be)) |
+| Old CVT allowlisted | Yes, in block `12248996` ([`0xf3d7…56ea`](https://sepolia.etherscan.io/tx/0xf3d7867361a8ae87f30ed4dc9fc6df0309e3051d80bc2ac715a92e33852456ea)) |
 | Withdrawal delay | 24 hours |
 | Ownership transfer delay | 24 hours |
 | Guardian change delay | 24 hours |
 
 ### Test token faucet
 
-The original CVT token (`0x1B07…a7e8`, `src/MockERC20.sol`) minted its whole supply to the retired owner wallet and cannot mint more, so visitors have no way to get it. `src/CVTFaucet.sol` replaces it: anyone can call `faucet()` to receive 100 CVT, at most once every 24 hours per address. It has no owner and no admin functions.
+The original CVT token (`0x1B07…a7e8`, `src/MockERC20.sol`) minted its whole supply to the retired owner wallet and cannot mint more, so visitors have no way to get it. `src/CVTFaucet.sol`, deployed at `0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE`, replaces it: anyone can call `faucet()` to receive 100 CVT, at most once every 24 hours per address. It has no owner and no admin functions.
 
 The dashboard shows a **Get 100 test CVT** button under the CVT balance whenever the configured token has a faucet, and hides it otherwise.
 
@@ -174,7 +177,7 @@ Then allowlist the CVT test token on the new vault:
 
 ```bash
 cast send <VAULT_ADDRESS> "setTokenAllowed(address,bool)" \
-  0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8 true \
+  0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE true \
   --rpc-url sepolia \
   --account chainvault-owner
 ```
@@ -184,13 +187,30 @@ After deploying, update the vault address in `frontend/src/contracts.ts` and `ba
 ### Deploy the CVT faucet token
 
 ```bash
-forge script script/DeployCVTFaucet.s.sol:DeployCVTFaucet   --rpc-url sepolia   --account chainvault-owner   --broadcast   --gas-estimate-multiplier 800
+forge script script/DeployCVTFaucet.s.sol:DeployCVTFaucet \
+  --rpc-url sepolia \
+  --account chainvault-owner \
+  --broadcast \
+  --gas-estimate-multiplier 800
 ```
 
 Allowlist it on the vault, then set `DEPLOYED_CVT_ADDRESS` in `frontend/src/contracts.ts` to the new address:
 
 ```bash
-cast send 0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7 "setTokenAllowed(address,bool)"   <CVT_FAUCET_ADDRESS> true   --rpc-url sepolia   --account chainvault-owner
+cast send 0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7 "setTokenAllowed(address,bool)" \
+  0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE true \
+  --rpc-url sepolia \
+  --account chainvault-owner
+```
+
+Verify the faucet token on Etherscan (it has no constructor arguments):
+
+```bash
+forge verify-contract 0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE \
+  src/CVTFaucet.sol:CVTFaucet \
+  --chain sepolia \
+  --etherscan-api-key $ETHERSCAN_API_KEY \
+  --watch
 ```
 
 ### Verify the contract on Etherscan

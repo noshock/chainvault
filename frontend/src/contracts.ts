@@ -1,8 +1,9 @@
 export const CHAINVAULT_ADDRESS =
   '0xDA9ea05F220810C5Eea38E382C663c8FcE0a4fF7' as const
 
+// CVTFaucet (src/CVTFaucet.sol), deployed in Sepolia block 12250253
 const DEPLOYED_CVT_ADDRESS =
-  '0x1B07f2CD675e1a4704adfCb5059c65792F40a7e8' as const
+  '0xF4fcaC16344EFb513527a27CcFD4c20B1D08f1eE' as const
 
 // Dev-only: ?cvt=0xAddress points the app at another CVT token, for example
 // one deployed on a local anvil fork. Ignored in production builds.
