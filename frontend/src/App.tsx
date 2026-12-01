@@ -1,4 +1,10 @@
-import { useState, useEffect, useCallback } from 'react'
+import {
+  useState,
+  useEffect,
+  useCallback,
+  type ReactNode,
+  type ButtonHTMLAttributes,
+} from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -7,6 +13,7 @@ import {
   useReadContract,
   useReadContracts,
   useConnect,
+  useDisconnect,
   useWriteContract,
   useWaitForTransactionReceipt,
 } from 'wagmi'
@@ -19,6 +26,60 @@ import {
   CHAINVAULT_ABI,
   ERC20_ABI,
 } from './contracts'
+
+const SEPOLIA_ID = 11155111
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+const WITHDRAWAL_DELAY = 24 * 60 * 60
+
+type Asset = 'ETH' | 'CVT'
+type Mode = 'deposit' | 'withdraw'
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
+const amountFormat = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 5,
+})
+
+function formatAmount(value: string | number) {
+  return amountFormat.format(Number(value))
+}
+
+const dateFormat = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+function formatDate(seconds: number | bigint) {
+  return dateFormat.format(new Date(Number(seconds) * 1000))
+}
+
+function formatRemaining(seconds: number) {
+  if (seconds <= 0) return 'Ready'
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`
+  return `${m}m ${String(s).padStart(2, '0')}s`
+}
+
+function shortHex(value?: string, head = 6, tail = 4) {
+  if (!value) return ''
+  return `${value.slice(0, head)}…${value.slice(-tail)}`
+}
+
+function errorText(error: unknown) {
+  const e = error as { shortMessage?: string; message?: string }
+  return e?.shortMessage ?? e?.message ?? 'Transaction failed'
+}
+
+// ---------------------------------------------------------------------------
+// Event helpers (unchanged logic)
+// ---------------------------------------------------------------------------
 
 function getWithdrawalStatus(
   tx: any,
@@ -63,6 +124,231 @@ function isTimelockEventName(eventName: string) {
   ].includes(eventName)
 }
 
+// ---------------------------------------------------------------------------
+// Icons (lucide paths, 16px, 1.5 stroke)
+// ---------------------------------------------------------------------------
+
+function Icon({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={`shrink-0 ${className}`}
+    >
+      {children}
+    </svg>
+  )
+}
+
+const RefreshIcon = () => (
+  <Icon>
+    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+    <path d="M16 16h5v5" />
+  </Icon>
+)
+
+const ExternalIcon = () => (
+  <Icon>
+    <path d="M15 3h6v6" />
+    <path d="M10 14 21 3" />
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+  </Icon>
+)
+
+const LogOutIcon = () => (
+  <Icon>
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <path d="m16 17 5-5-5-5" />
+    <path d="M21 12H9" />
+  </Icon>
+)
+
+const InfoIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 16v-4" />
+    <path d="M12 8h.01" />
+  </Icon>
+)
+
+// ---------------------------------------------------------------------------
+// Timelock dial: 24 notches, one per hour of the withdrawal delay
+// ---------------------------------------------------------------------------
+
+function Dial({
+  progress,
+  size = 168,
+  children,
+}: {
+  progress: number
+  size?: number
+  children?: ReactNode
+}) {
+  const filled = progress * 24
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 200 200" className="h-full w-full" aria-hidden="true">
+        <circle cx="100" cy="100" r="74" fill="none" stroke="rgb(237 237 237 / 0.06)" />
+        {Array.from({ length: 24 }, (_, i) => {
+          const lit = i < Math.floor(filled)
+          const current = !lit && i < filled
+          return (
+            <line
+              key={i}
+              x1="100"
+              y1="8"
+              x2="100"
+              y2={i % 6 === 0 ? 24 : 20}
+              transform={`rotate(${i * 15} 100 100)`}
+              strokeWidth="5"
+              strokeLinecap="round"
+              className="transition-[stroke] duration-300 ease-out"
+              stroke={
+                lit
+                  ? 'var(--color-brass)'
+                  : current
+                    ? 'rgb(201 164 92 / 0.45)'
+                    : 'rgb(237 237 237 / 0.10)'
+              }
+            />
+          )
+        })}
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+        {children}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Small building blocks
+// ---------------------------------------------------------------------------
+
+function Panel({
+  title,
+  meta,
+  children,
+  className = '',
+}: {
+  title?: ReactNode
+  meta?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section
+      className={`rounded-2xl border border-line bg-card ${className}`}
+    >
+      {title && (
+        <header className="flex h-14 items-center justify-between gap-3 border-b border-line px-5">
+          <h2 className="text-[15px] font-medium">{title}</h2>
+          {meta}
+        </header>
+      )}
+      {children}
+    </section>
+  )
+}
+
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  size = 'md',
+}: {
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (value: T) => void
+  size?: 'md' | 'sm'
+}) {
+  return (
+    <div
+      role="tablist"
+      className={`grid rounded-[10px] bg-deep p-1 ${size === 'md' ? 'h-10' : 'h-8'}`}
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+    >
+      {options.map((option) => {
+        const active = option.value === value
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(option.value)}
+            className={`rounded-md text-[13px] font-medium transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:outline-brass ${
+              active
+                ? 'bg-raised text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                : 'text-ink-3 hover:text-ink-2'
+            }`}
+          >
+            {option.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function Button({
+  variant = 'primary',
+  className = '',
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'primary' | 'secondary' | 'ghost'
+}) {
+  const styles = {
+    primary:
+      'bg-ink text-deep hover:bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]',
+    secondary:
+      'bg-raised text-ink border border-line hover:border-line-strong shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]',
+    ghost: 'text-ink-2 hover:text-ink hover:bg-raised',
+  }[variant]
+  return (
+    <button
+      type="button"
+      {...props}
+      className={`inline-flex h-10 items-center justify-center gap-2 rounded-[10px] px-4 text-sm font-medium transition-[background-color,color,border-color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass disabled:pointer-events-none disabled:opacity-40 ${styles} ${className}`}
+    />
+  )
+}
+
+function StatusLine({
+  success,
+  error,
+  successText,
+}: {
+  success?: boolean
+  error?: unknown
+  successText: string
+}) {
+  if (error) {
+    return (
+      <p className="mt-3 line-clamp-3 break-words text-[13px] leading-5 text-neg">
+        {errorText(error)}
+      </p>
+    )
+  }
+  if (success) {
+    return <p className="mt-3 text-[13px] leading-5 text-pos">{successText}</p>
+  }
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// App
+// ---------------------------------------------------------------------------
+
 function App() {
   const queryClient = useQueryClient()
 
@@ -74,10 +360,12 @@ function App() {
 
   const { address, isConnected, chain } = useAccount()
   const [ethAmount, setEthAmount] = useState('')
-  const [cvtApprovalAmount, setCvtApprovalAmount] = useState('')
   const [cvtDepositAmount, setCvtDepositAmount] = useState('')
   const [cvtWithdrawAmount, setCvtWithdrawAmount] = useState('')
+  const [mode, setMode] = useState<Mode>('deposit')
+  const [asset, setAsset] = useState<Asset>('ETH')
   const { connect, connectors, isPending, error } = useConnect()
+  const { disconnect, isPending: isDisconnecting } = useDisconnect()
   const {
     data: transactions = [],
     isFetching: isFetchingTransactions,
@@ -100,10 +388,6 @@ function App() {
     },
   })
 
-  const transactionError = transactionQueryError
-    ? 'Unable to load transactions. Please check your backend server.'
-    : ''
-
   const tokenAddresses = Array.from(
     new Set(
       transactions.flatMap((tx) => {
@@ -112,7 +396,7 @@ function App() {
           (isTimelockEventName(tx.eventName) ? tx.args?.asset : undefined)
 
         return typeof token === 'string' &&
-          token.toLowerCase() !== '0x0000000000000000000000000000000000000000'
+          token.toLowerCase() !== ZERO_ADDRESS
           ? [token as `0x${string}`]
           : []
       }),
@@ -176,11 +460,11 @@ function App() {
     })
   const [withdrawAmount, setWithdrawAmount] = useState('')
 
-  const [withdrawalType, setWithdrawalType] = useState<'ETH' | 'CVT' | null>(
-    null,
-  )
+  const [withdrawalType, setWithdrawalType] = useState<Asset | null>(null)
 
-  const [currentTime, setCurrentTime] = useState(0)
+  const [currentTime, setCurrentTime] = useState(() =>
+    Math.floor(Date.now() / 1000),
+  )
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -205,18 +489,20 @@ function App() {
   useEffect(() => {
     if (depositSuccess || withdrawalSuccess || tokenDepositSuccess) {
       refreshBalances()
+      void fetchTransactions()
     }
-  }, [depositSuccess, withdrawalSuccess, tokenDepositSuccess, refreshBalances])
+  }, [
+    depositSuccess,
+    withdrawalSuccess,
+    tokenDepositSuccess,
+    refreshBalances,
+    fetchTransactions,
+  ])
+
+  const wrongNetwork = chain?.id !== SEPOLIA_ID
 
   function handleEthDeposit() {
-    if (!ethAmount || Number(ethAmount) <= 0) {
-      return
-    }
-
-    if (chain?.id !== 11155111) {
-      alert('Please switch to Sepolia network')
-      return
-    }
+    if (!ethAmount || Number(ethAmount) <= 0 || wrongNetwork) return
 
     writeContract({
       address: CHAINVAULT_ADDRESS,
@@ -227,14 +513,8 @@ function App() {
   }
 
   function handleCvtApproval() {
-    if (!cvtApprovalAmount || Number(cvtApprovalAmount) <= 0) {
+    if (!cvtDepositAmount || Number(cvtDepositAmount) <= 0 || wrongNetwork)
       return
-    }
-
-    if (chain?.id !== 11155111) {
-      alert('Please switch to Sepolia network')
-      return
-    }
 
     approveToken({
       address: CVT_TOKEN_ADDRESS,
@@ -245,14 +525,8 @@ function App() {
   }
 
   function handleCvtDeposit() {
-    if (!cvtDepositAmount || Number(cvtDepositAmount) <= 0) {
+    if (!cvtDepositAmount || Number(cvtDepositAmount) <= 0 || wrongNetwork)
       return
-    }
-
-    if (chain?.id !== 11155111) {
-      alert('Please switch to Sepolia network')
-      return
-    }
 
     depositToken({
       address: CHAINVAULT_ADDRESS,
@@ -264,7 +538,7 @@ function App() {
 
   const handleEthWithdraw = () => {
     if (!withdrawAmount || Number(withdrawAmount) <= 0) return
-    if (chain?.id !== 11155111 || !isOwner) return
+    if (wrongNetwork || !isOwner) return
 
     setWithdrawalType('ETH')
 
@@ -278,7 +552,7 @@ function App() {
 
   const handleCvtWithdraw = () => {
     if (!cvtWithdrawAmount || Number(cvtWithdrawAmount) <= 0) return
-    if (chain?.id !== 11155111 || !isOwner) return
+    if (wrongNetwork || !isOwner) return
 
     setWithdrawalType('CVT')
 
@@ -290,54 +564,46 @@ function App() {
     })
   }
 
-  const handleExecuteEthWithdrawal = () => {
-    if (chain?.id !== 11155111 || !isOwner) return
+  const handleExecuteWithdrawal = (which: Asset) => {
+    if (wrongNetwork || !isOwner) return
 
-    setWithdrawalType('ETH')
+    setWithdrawalType(which)
 
-    writeWithdrawal({
-      address: CHAINVAULT_ADDRESS,
-      abi: CHAINVAULT_ABI,
-      functionName: 'executeETHWithdrawal',
-    })
+    if (which === 'ETH') {
+      writeWithdrawal({
+        address: CHAINVAULT_ADDRESS,
+        abi: CHAINVAULT_ABI,
+        functionName: 'executeETHWithdrawal',
+      })
+    } else {
+      writeWithdrawal({
+        address: CHAINVAULT_ADDRESS,
+        abi: CHAINVAULT_ABI,
+        functionName: 'executeTokenWithdrawal',
+        args: [CVT_TOKEN_ADDRESS],
+      })
+    }
   }
 
-  const handleCancelEthWithdrawal = () => {
-    if (chain?.id !== 11155111 || !isOwner) return
+  const handleCancelWithdrawal = (which: Asset) => {
+    if (wrongNetwork || !isOwner) return
 
-    setWithdrawalType('ETH')
+    setWithdrawalType(which)
 
-    writeWithdrawal({
-      address: CHAINVAULT_ADDRESS,
-      abi: CHAINVAULT_ABI,
-      functionName: 'cancelETHWithdrawal',
-    })
-  }
-
-  const handleExecuteCvtWithdrawal = () => {
-    if (chain?.id !== 11155111 || !isOwner) return
-
-    setWithdrawalType('CVT')
-
-    writeWithdrawal({
-      address: CHAINVAULT_ADDRESS,
-      abi: CHAINVAULT_ABI,
-      functionName: 'executeTokenWithdrawal',
-      args: [CVT_TOKEN_ADDRESS],
-    })
-  }
-
-  const handleCancelCvtWithdrawal = () => {
-    if (chain?.id !== 11155111 || !isOwner) return
-
-    setWithdrawalType('CVT')
-
-    writeWithdrawal({
-      address: CHAINVAULT_ADDRESS,
-      abi: CHAINVAULT_ABI,
-      functionName: 'cancelTokenWithdrawal',
-      args: [CVT_TOKEN_ADDRESS],
-    })
+    if (which === 'ETH') {
+      writeWithdrawal({
+        address: CHAINVAULT_ADDRESS,
+        abi: CHAINVAULT_ABI,
+        functionName: 'cancelETHWithdrawal',
+      })
+    } else {
+      writeWithdrawal({
+        address: CHAINVAULT_ADDRESS,
+        abi: CHAINVAULT_ABI,
+        functionName: 'cancelTokenWithdrawal',
+        args: [CVT_TOKEN_ADDRESS],
+      })
+    }
   }
 
   const { data: walletEth } = useBalance({
@@ -383,7 +649,7 @@ function App() {
     address: CHAINVAULT_ADDRESS,
     abi: CHAINVAULT_ABI,
     functionName: 'pendingWithdrawals',
-    args: ['0x0000000000000000000000000000000000000000'],
+    args: [ZERO_ADDRESS],
   })
 
   const { data: pendingCvtWithdrawal } = useReadContract({
@@ -398,663 +664,812 @@ function App() {
     !!vaultOwner &&
     address.toLowerCase() === vaultOwner.toLowerCase()
 
+  // -------------------------------------------------------------------------
+  // Connect screen
+  // -------------------------------------------------------------------------
+
   if (!isConnected) {
     return (
-      <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-        <div className="rounded-2xl bg-slate-900 p-8 text-center">
-          <h1 className="text-3xl font-bold">ChainVault</h1>
+      <main className="flex min-h-screen flex-col bg-page text-ink">
+        <header className="flex h-16 items-center px-6 md:px-8">
+          <Wordmark />
+        </header>
 
-          <p className="mt-3 text-slate-400">
-            Connect your wallet to view your vault.
-          </p>
+        <div className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-12 px-6 pb-16 md:grid-cols-[1fr_auto] md:gap-16 md:px-8">
+          <div className="rise max-w-md">
+            <h1 className="text-4xl leading-[1.1] font-medium tracking-[-0.02em] md:text-5xl">
+              A timelocked vault on Sepolia
+            </h1>
+            <p className="mt-4 text-lg leading-7 text-ink-2">
+              Anyone can deposit ETH and CVT. Only the owner can withdraw, and
+              every withdrawal waits 24 hours before it can be executed
+            </p>
 
-          <button
-            onClick={() => connect({ connector: connectors[0] })}
-            disabled={isPending || !connectors[0]}
-            className="mt-6 rounded-lg bg-blue-600 px-6 py-3 font-semibold hover:bg-blue-500 disabled:opacity-50"
-          >
-            {isPending ? 'Connecting...' : 'Connect MetaMask'}
-          </button>
+            <div className="mt-8 flex flex-wrap items-center gap-4">
+              <Button
+                onClick={() => connect({ connector: connectors[0] })}
+                disabled={isPending || !connectors[0]}
+                className="h-12 px-5"
+              >
+                {isPending ? 'Connecting…' : 'Connect MetaMask'}
+              </Button>
+              <span className="text-[13px] text-ink-3">
+                Testnet assets only
+              </span>
+            </div>
 
-          {error && (
-            <p className="mt-4 text-sm text-red-400">{error.message}</p>
-          )}
+            {error && (
+              <p className="mt-4 text-[13px] leading-5 text-neg">
+                {errorText(error)}
+              </p>
+            )}
+          </div>
+
+          <div className="rise hidden justify-self-center md:block" style={{ animationDelay: '60ms' }}>
+            <Dial progress={17 / 24} size={280}>
+              <span className="font-mono text-[13px] text-ink-3">unlocks in</span>
+              <span className="mt-1 font-mono text-3xl font-medium tabular-nums">
+                7h 00m
+              </span>
+            </Dial>
+          </div>
         </div>
       </main>
     )
   }
 
+  // -------------------------------------------------------------------------
+  // Derived view data
+  // -------------------------------------------------------------------------
+
+  const pending = [
+    {
+      asset: 'ETH' as Asset,
+      data: pendingEthWithdrawal,
+      amount:
+        pendingEthWithdrawal && pendingEthWithdrawal[0] > 0n
+          ? formatEther(pendingEthWithdrawal[0])
+          : null,
+    },
+    {
+      asset: 'CVT' as Asset,
+      data: pendingCvtWithdrawal,
+      amount:
+        pendingCvtWithdrawal && pendingCvtWithdrawal[0] > 0n
+          ? formatUnits(pendingCvtWithdrawal[0], 18)
+          : null,
+    },
+  ].filter((p) => p.amount !== null && p.data)
+
+  const ledger = transactions
+    .filter((tx) => {
+      const isWithdrawalEvent =
+        tx.eventName === 'TokenWithdrawn' || tx.eventName === 'ETHWithdrawn'
+
+      if (!isWithdrawalEvent) return true
+
+      return !transactions.some((event) => {
+        if (event.eventName !== 'WithdrawalExecuted') return false
+
+        if (
+          event.transactionHash?.toLowerCase() !==
+          tx.transactionHash?.toLowerCase()
+        ) {
+          return false
+        }
+
+        const eventAsset = event.args?.asset?.toLowerCase()
+
+        if (tx.eventName === 'ETHWithdrawn') {
+          return eventAsset === ZERO_ADDRESS
+        }
+
+        return eventAsset === tx.args?.token?.toLowerCase()
+      })
+    })
+    .map((tx) => describeEvent(tx))
+
+  function describeEvent(tx: any) {
+    const isWithdrawalRequested = tx.eventName === 'WithdrawalRequested'
+    const isWithdrawalCancelled = tx.eventName === 'WithdrawalCancelled'
+    const isWithdrawalExecuted = tx.eventName === 'WithdrawalExecuted'
+    const isTimelockEvent =
+      isWithdrawalRequested || isWithdrawalCancelled || isWithdrawalExecuted
+
+    const isETH =
+      tx.eventName === 'ETHDeposited' ||
+      tx.eventName === 'ETHWithdrawn' ||
+      (isTimelockEvent && tx.args.asset?.toLowerCase() === ZERO_ADDRESS)
+
+    const isDeposit =
+      tx.eventName === 'ETHDeposited' || tx.eventName === 'TokenDeposited'
+    const isAllowlistUpdate = tx.eventName === 'TokenAllowlistUpdated'
+    const isVaultStatusEvent =
+      tx.eventName === 'Paused' || tx.eventName === 'Unpaused'
+
+    const tokenAddress =
+      tx.args.token ?? (isTimelockEvent ? tx.args.asset : undefined)
+    const tokenIndex = tokenAddress
+      ? tokenAddresses.findIndex(
+          (token) => token.toLowerCase() === tokenAddress.toLowerCase(),
+        )
+      : -1
+    const tokenSymbol =
+      tokenIndex >= 0
+        ? (tokenMetadata?.[tokenIndex * 2]?.result as string | undefined)
+        : undefined
+    const tokenDecimals =
+      tokenIndex >= 0
+        ? (tokenMetadata?.[tokenIndex * 2 + 1]?.result as number | undefined)
+        : undefined
+
+    const assetName = isETH
+      ? 'ETH'
+      : (tokenSymbol ?? (tokenAddress ? shortHex(tokenAddress) : 'Token'))
+
+    const amount =
+      isAllowlistUpdate || isWithdrawalCancelled || isVaultStatusEvent
+        ? null
+        : isETH
+          ? formatEther(BigInt(tx.args.amount))
+          : formatUnits(BigInt(tx.args.amount), tokenDecimals ?? 18)
+
+    const status = isWithdrawalRequested
+      ? getWithdrawalStatus(tx, transactions)
+      : null
+
+    const title =
+      tx.eventName === 'Paused'
+        ? 'Vault paused'
+        : tx.eventName === 'Unpaused'
+          ? 'Vault unpaused'
+          : isDeposit
+            ? 'Deposit'
+            : tx.eventName === 'ETHWithdrawn' || tx.eventName === 'TokenWithdrawn'
+              ? 'Withdrawal'
+              : isWithdrawalRequested
+                ? 'Withdrawal requested'
+                : isWithdrawalCancelled
+                  ? 'Withdrawal cancelled'
+                  : isWithdrawalExecuted
+                    ? 'Withdrawal executed'
+                    : tx.args.allowed
+                      ? `${assetName} allowlisted`
+                      : `${assetName} removed from allowlist`
+
+    let figure: ReactNode
+    if (amount === null) {
+      figure = <span className="text-ink-3">—</span>
+    } else if (isWithdrawalRequested) {
+      figure = (
+        <span className="text-ink-2">
+          {formatAmount(amount)} {assetName}
+        </span>
+      )
+    } else if (isDeposit) {
+      figure = (
+        <span className="text-pos">
+          +{formatAmount(amount)} {assetName}
+        </span>
+      )
+    } else {
+      figure = (
+        <span className="text-ink">
+          −{formatAmount(amount)} {assetName}
+        </span>
+      )
+    }
+
+    return {
+      key: `${tx.transactionHash}-${tx.logIndex ?? tx.eventName}`,
+      title,
+      assetLabel:
+        isVaultStatusEvent || isAllowlistUpdate ? null : assetName,
+      status,
+      figure,
+      timestamp: tx.timestamp as number,
+      block: tx.blockNumber?.toString() as string,
+      wallet: (tx.args.account || tx.args.owner) as string | undefined,
+      hash: tx.transactionHash as string,
+    }
+  }
+
+  const assetPending = pending.find((p) => p.asset === asset)
+
+  // -------------------------------------------------------------------------
+  // Dashboard
+  // -------------------------------------------------------------------------
+
   return (
-    <main className="min-h-screen bg-slate-950 p-6 text-white">
-      <div className="mx-auto max-w-5xl">
-        <header className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-bold">ChainVault</h1>
-            <p className="mt-1 text-slate-400">
-              Personal crypto vault · Sepolia
-            </p>
-          </div>
+    <main className="min-h-screen bg-page text-ink">
+      <header className="sticky top-0 z-10 border-b border-line bg-page/90 backdrop-blur-sm">
+        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-4 md:px-8">
+          <Wordmark />
 
-          <div className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm">
-            {address?.slice(0, 6)}...{address?.slice(-4)}
+          <div className="flex items-center gap-3 text-[13px]">
+            <span className="hidden items-center gap-2 text-ink-2 sm:flex">
+              <span
+                className={`size-1.5 rounded-full ${wrongNetwork ? 'bg-neg' : 'bg-pos'}`}
+              />
+              {wrongNetwork ? 'Wrong network' : 'Sepolia'}
+            </span>
+            <span className="hidden h-4 w-px bg-line-strong sm:block" />
+            <span className="text-ink-2">{isOwner ? 'Owner' : 'Visitor'}</span>
+            <span
+              className="rounded-lg border border-line bg-card px-3 py-1.5 font-mono text-ink"
+              title={address}
+            >
+              {shortHex(address)}
+            </span>
+            <Button
+              variant="ghost"
+              className="-mr-2 h-8 px-2 text-[13px]"
+              onClick={() => disconnect()}
+              disabled={isDisconnecting}
+              aria-label="Disconnect wallet"
+              title="Disconnect wallet"
+            >
+              <span className="text-ink-3">
+                <LogOutIcon />
+              </span>
+              <span className="hidden md:inline">Disconnect</span>
+            </Button>
           </div>
-        </header>
+        </div>
+      </header>
 
-        {chain?.id !== 11155111 && (
-          <div className="mt-6 rounded-xl border border-amber-700 bg-amber-950 p-4 text-amber-300">
-            Please switch MetaMask to the Sepolia network.
+      <div className="mx-auto max-w-[1280px] px-4 py-8 md:px-8">
+        {wrongNetwork && (
+          <div className="mb-6 flex items-center gap-3 rounded-xl border border-neg/30 bg-neg/10 px-4 py-3 text-sm text-ink">
+            <span className="size-1.5 rounded-full bg-neg" />
+            Switch MetaMask to the Sepolia network to make transactions
           </div>
         )}
 
-        <section className="mt-8 grid gap-5 md:grid-cols-2">
-          <BalanceCard
-            title="Wallet ETH"
-            value={
-              walletEth
-                ? `${Number(formatEther(walletEth.value)).toFixed(5)} ETH`
-                : 'Loading...'
-            }
-          />
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+          {/* ---------------- Left column ---------------- */}
+          <div className="rise flex min-w-0 flex-col gap-6">
+            {/* Holdings */}
+            <Panel>
+              <div className="grid divide-line sm:grid-cols-2 sm:divide-x max-sm:divide-y">
+                <Holding
+                  label="Vault ETH"
+                  value={vaultEth !== undefined ? formatEther(vaultEth) : undefined}
+                  unit="ETH"
+                  wallet={walletEth ? formatEther(walletEth.value) : undefined}
+                />
+                <Holding
+                  label="Vault CVT"
+                  value={vaultCvt !== undefined ? formatUnits(vaultCvt, 18) : undefined}
+                  unit="CVT"
+                  wallet={walletCvt !== undefined ? formatUnits(walletCvt, 18) : undefined}
+                />
+              </div>
+            </Panel>
 
-          <BalanceCard
-            title="Vault ETH"
-            value={
-              vaultEth !== undefined
-                ? `${Number(formatEther(vaultEth)).toFixed(5)} ETH`
-                : 'Loading...'
-            }
-          />
-
-          <BalanceCard
-            title="Wallet CVT"
-            value={
-              walletCvt !== undefined
-                ? `${Number(formatUnits(walletCvt, 18)).toFixed(2)} CVT`
-                : 'Loading...'
-            }
-          />
-
-          <BalanceCard
-            title="Vault CVT"
-            value={
-              vaultCvt !== undefined
-                ? `${Number(formatUnits(vaultCvt, 18)).toFixed(2)} CVT`
-                : 'Loading...'
-            }
-          />
-        </section>
-
-        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xl font-semibold">Recent Transactions</h2>
-
-            <button
-              type="button"
-              onClick={() => void fetchTransactions()}
-              disabled={isFetchingTransactions}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+            {/* Timelock */}
+            <Panel
+              title="Timelock"
+              meta={
+                <span className="text-[13px] text-ink-3">24 hour delay</span>
+              }
             >
-              {isFetchingTransactions ? 'Refreshing...' : 'Refresh'}
-            </button>
-          </div>
-
-          {isFetchingTransactions ? (
-            <p className="mt-4 text-slate-400">Loading transactions...</p>
-          ) : transactionError ? (
-            <div className="mt-4 rounded-lg border border-red-800 bg-red-950 p-4">
-              <p className="text-red-300">{transactionError}</p>
-              <button
-                onClick={() => void fetchTransactions()}
-                className="mt-3 rounded-lg bg-red-700 px-4 py-2 text-sm hover:bg-red-600"
-              >
-                Retry
-              </button>
-            </div>
-          ) : transactions.length === 0 ? (
-            <p className="mt-4 text-slate-400">No transactions found.</p>
-          ) : (
-            <div className="mt-5 space-y-4">
-              {transactions
-                .filter((tx) => {
-                  const isWithdrawalEvent =
-                    tx.eventName === 'TokenWithdrawn' ||
-                    tx.eventName === 'ETHWithdrawn'
-
-                  if (!isWithdrawalEvent) return true
-
-                  return !transactions.some((event) => {
-                    if (event.eventName !== 'WithdrawalExecuted') return false
-
-                    if (
-                      event.transactionHash?.toLowerCase() !==
-                      tx.transactionHash?.toLowerCase()
-                    ) {
-                      return false
-                    }
-
-                    const asset = event.args?.asset?.toLowerCase()
-
-                    if (tx.eventName === 'ETHWithdrawn') {
-                      return (
-                        asset === '0x0000000000000000000000000000000000000000'
-                      )
-                    }
-
-                    return asset === tx.args?.token?.toLowerCase()
-                  })
-                })
-                .map((tx, index) => {
-                  const isWithdrawalRequested =
-                    tx.eventName === 'WithdrawalRequested'
-
-                  const withdrawalStatus = isWithdrawalRequested
-                    ? getWithdrawalStatus(tx, transactions)
-                    : null
-
-                  const isWithdrawalCancelled =
-                    tx.eventName === 'WithdrawalCancelled'
-
-                  const isWithdrawalExecuted =
-                    tx.eventName === 'WithdrawalExecuted'
-
-                  const isTimelockEvent =
-                    isWithdrawalRequested ||
-                    isWithdrawalCancelled ||
-                    isWithdrawalExecuted
-
-                  const isETH =
-                    tx.eventName === 'ETHDeposited' ||
-                    tx.eventName === 'ETHWithdrawn' ||
-                    (isTimelockEvent &&
-                      tx.args.asset?.toLowerCase() ===
-                        '0x0000000000000000000000000000000000000000')
-
-                  const isDeposit =
-                    tx.eventName === 'ETHDeposited' ||
-                    tx.eventName === 'TokenDeposited'
-
-                  const isAllowlistUpdate =
-                    tx.eventName === 'TokenAllowlistUpdated'
-
-                  const isVaultStatusEvent =
-                    tx.eventName === 'Paused' || tx.eventName === 'Unpaused'
-
-                  const tokenAddress =
-                    tx.args.token ??
-                    (isTimelockEvent ? tx.args.asset : undefined)
-
-                  const tokenIndex = tokenAddress
-                    ? tokenAddresses.findIndex(
-                        (token) =>
-                          token.toLowerCase() === tokenAddress.toLowerCase(),
-                      )
-                    : -1
-
-                  const tokenSymbol =
-                    tokenIndex >= 0
-                      ? (tokenMetadata?.[tokenIndex * 2]?.result as
-                          string | undefined)
-                      : undefined
-
-                  const tokenDecimals =
-                    tokenIndex >= 0
-                      ? (tokenMetadata?.[tokenIndex * 2 + 1]?.result as
-                          number | undefined)
-                      : undefined
-
-                  const assetName = isETH
-                    ? 'ETH'
-                    : (tokenSymbol ??
-                      (tokenAddress
-                        ? `${tokenAddress.slice(0, 6)}...${tokenAddress.slice(-4)}`
-                        : 'Token'))
-
-                  const amount =
-                    isAllowlistUpdate ||
-                    isWithdrawalCancelled ||
-                    isVaultStatusEvent
-                      ? null
-                      : isETH
-                        ? formatEther(BigInt(tx.args.amount))
-                        : formatUnits(
-                            BigInt(tx.args.amount),
-                            tokenDecimals ?? 18,
-                          )
-
-                  const title =
-                    tx.eventName === 'Paused'
-                      ? 'Vault Paused'
-                      : tx.eventName === 'Unpaused'
-                        ? 'Vault Unpaused'
-                        : tx.eventName === 'ETHDeposited'
-                          ? 'ETH Deposit'
-                          : tx.eventName === 'ETHWithdrawn'
-                            ? 'ETH Withdrawal'
-                            : tx.eventName === 'TokenDeposited'
-                              ? `${assetName} Deposit`
-                              : tx.eventName === 'TokenWithdrawn'
-                                ? `${assetName} Withdrawal`
-                                : isWithdrawalRequested
-                                  ? `${assetName} Withdrawal Requested`
-                                  : isWithdrawalCancelled
-                                    ? `${assetName} Withdrawal Cancelled`
-                                    : isWithdrawalExecuted
-                                      ? `${assetName} Withdrawal Executed`
-                                      : 'Token Allowlist Updated'
-
-                  return (
-                    <div
-                      key={`${tx.transactionHash}-${index}`}
-                      className="rounded-xl border border-slate-800 p-4"
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-semibold">{title}</span>
-
-                        <span
-                          className={
-                            isAllowlistUpdate ||
-                            isWithdrawalCancelled ||
-                            isVaultStatusEvent
-                              ? 'text-blue-400'
-                              : isWithdrawalRequested
-                                ? 'text-amber-400'
-                                : isDeposit
-                                  ? 'text-green-400'
-                                  : 'text-red-400'
-                          }
-                        >
-                          {tx.eventName === 'Paused'
-                            ? 'Emergency Pause Activated'
-                            : tx.eventName === 'Unpaused'
-                              ? 'Normal Operation Restored'
-                              : isAllowlistUpdate
-                                ? tx.args.allowed
-                                  ? 'CVT Allowed'
-                                  : 'CVT Removed'
-                                : isWithdrawalCancelled
-                                  ? 'Request Cancelled'
-                                  : isWithdrawalRequested
-                                    ? `${withdrawalStatus}: ${amount} ${assetName}`
-                                    : `${isDeposit ? '+' : '-'}${amount} ${assetName}`}
-                        </span>
-                      </div>
-
-                      <div className="mt-2 space-y-1 text-sm text-slate-400">
-                        <p>Block: {tx.blockNumber?.toString()}</p>
-
-                        <p>
-                          Date: {new Date(tx.timestamp * 1000).toLocaleString()}
-                        </p>
-
-                        {(tx.args.account || tx.args.owner) && (
-                          <p className="break-all">
-                            Wallet: {tx.args.account || tx.args.owner}
-                          </p>
-                        )}
-
-                        <p className="break-all">
-                          Hash: {tx.transactionHash?.slice(0, 10)}...
-                          {tx.transactionHash?.slice(-8)}
-                        </p>
-                      </div>
-
-                      <a
-                        href={`https://sepolia.etherscan.io/tx/${tx.transactionHash}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-2 block break-all text-sm text-blue-400 hover:underline"
+              {pending.length === 0 ? (
+                <div className="flex flex-col items-center gap-6 px-5 py-8 sm:flex-row sm:gap-8">
+                  <Dial progress={0} size={136}>
+                    <span className="font-mono text-xl font-medium text-ink-3 tabular-nums">
+                      24h
+                    </span>
+                  </Dial>
+                  <div className="text-center sm:text-left">
+                    <p className="text-[15px] font-medium">
+                      No withdrawals waiting
+                    </p>
+                    <p className="mt-1 max-w-sm text-sm leading-5 text-ink-2">
+                      A withdrawal request locks for 24 hours. The owner can
+                      execute it once the dial is full, or cancel it at any time
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {pending.map(({ asset: which, data, amount }) => {
+                    const executableAt = Number(data![1])
+                    const remaining = executableAt - currentTime
+                    const progress = Math.min(
+                      1,
+                      Math.max(
+                        0,
+                        (currentTime - (executableAt - WITHDRAWAL_DELAY)) /
+                          WITHDRAWAL_DELAY,
+                      ),
+                    )
+                    const ready = remaining <= 0
+                    const busy =
+                      withdrawalType === which &&
+                      (isWithdrawalPending || isWithdrawalConfirming)
+                    return (
+                      <li
+                        key={which}
+                        className="flex flex-col items-center gap-6 px-5 py-6 sm:flex-row sm:gap-8"
                       >
-                        View transaction on Etherscan
-                      </a>
-                    </div>
-                  )
-                })}
-            </div>
-          )}
-        </section>
+                        <Dial progress={progress} size={160}>
+                          <span className="font-mono text-[12px] text-ink-3">
+                            {ready ? 'unlocked' : 'unlocks in'}
+                          </span>
+                          <span
+                            className={`mt-1 font-mono text-2xl font-medium tabular-nums ${ready ? 'text-brass' : ''}`}
+                          >
+                            {formatRemaining(remaining)}
+                          </span>
+                        </Dial>
 
-        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-          <h2 className="text-xl font-semibold">Deposit ETH</h2>
+                        <div className="w-full min-w-0 flex-1">
+                          <p className="text-[13px] text-ink-3">
+                            {which} withdrawal
+                          </p>
+                          <p className="mt-1 text-[28px] leading-8 font-medium tabular-nums">
+                            {formatAmount(amount!)}{' '}
+                            <span className="text-ink-3">{which}</span>
+                          </p>
+                          <p className="mt-2 font-mono text-[13px] text-ink-2 tabular-nums">
+                            Executable {formatDate(executableAt)}
+                          </p>
 
-          <input
-            type="number"
-            min="0"
-            step="0.001"
-            placeholder="Enter ETH amount"
-            value={ethAmount}
-            onChange={(e) => setEthAmount(e.target.value)}
-            className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white"
-          />
+                          <div className="mt-5 flex flex-wrap gap-2">
+                            <Button
+                              onClick={() => handleExecuteWithdrawal(which)}
+                              disabled={
+                                !isOwner || busy || wrongNetwork || !ready
+                              }
+                            >
+                              {busy && isWithdrawalPending
+                                ? 'Confirm in wallet…'
+                                : busy && isWithdrawalConfirming
+                                  ? 'Confirming…'
+                                  : 'Execute'}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              onClick={() => handleCancelWithdrawal(which)}
+                              disabled={!isOwner || busy || wrongNetwork}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </Panel>
 
-          <button
-            onClick={handleEthDeposit}
-            disabled={isDepositing || isConfirming || chain?.id !== 11155111}
-            className="mt-4 w-full rounded-xl bg-blue-600 p-3 font-semibold hover:bg-blue-700 disabled:opacity-50"
-          >
-            {isDepositing
-              ? 'Confirm in wallet...'
-              : isConfirming
-                ? 'Confirming transaction...'
-                : 'Deposit ETH'}
-          </button>
-
-          {depositSuccess && (
-            <p className="mt-3 text-green-400">ETH deposit successful!</p>
-          )}
-
-          {depositError && (
-            <p className="mt-3 break-words text-red-400">
-              {depositError.message}
-            </p>
-          )}
-        </section>
-
-        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-          <h2 className="text-xl font-semibold">Withdraw ETH</h2>
-
-          <input
-            type="number"
-            min="0"
-            step="0.001"
-            placeholder="Enter ETH amount"
-            value={withdrawAmount}
-            onChange={(e) => setWithdrawAmount(e.target.value)}
-            disabled={!isOwner}
-            className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white disabled:opacity-50"
-          />
-
-          <button
-            onClick={handleEthWithdraw}
-            disabled={
-              !isOwner ||
-              isWithdrawalPending ||
-              isWithdrawalConfirming ||
-              chain?.id !== 11155111
-            }
-            className="mt-4 w-full rounded-xl bg-red-600 p-3 font-semibold hover:bg-red-700 disabled:opacity-50"
-          >
-            {isWithdrawalPending
-              ? 'Requesting...'
-              : isWithdrawalConfirming
-                ? 'Confirming...'
-                : 'Request ETH Withdrawal'}
-          </button>
-
-          {pendingEthWithdrawal && pendingEthWithdrawal[0] > 0n && (
-            <div>
-              <p>
-                Pending ETH withdrawal: {formatEther(pendingEthWithdrawal[0])}{' '}
-                ETH
-              </p>
-
-              <p>
-                Executable at:{' '}
-                {new Date(
-                  Number(pendingEthWithdrawal[1]) * 1000,
-                ).toLocaleString()}
-              </p>
-
-              <button
-                onClick={handleExecuteEthWithdrawal}
-                disabled={
-                  !isOwner ||
-                  isWithdrawalPending ||
-                  isWithdrawalConfirming ||
-                  chain?.id !== 11155111 ||
-                  BigInt(currentTime) < pendingEthWithdrawal[1]
-                }
-              >
-                Execute ETH Withdrawal
-              </button>
-
-              <button
-                onClick={handleCancelEthWithdrawal}
-                disabled={
-                  !isOwner ||
-                  isWithdrawalPending ||
-                  isWithdrawalConfirming ||
-                  chain?.id !== 11155111
-                }
-              >
-                Cancel ETH Withdrawal
-              </button>
-            </div>
-          )}
-
-          {!isOwner && (
-            <p className="mt-3 text-amber-400">
-              Only the vault owner can withdraw ETH.
-            </p>
-          )}
-
-          {withdrawalSuccess && withdrawalType === 'ETH' && (
-            <p className="mt-3 text-green-400">ETH withdrawal successful!</p>
-          )}
-
-          {withdrawalError && withdrawalType === 'ETH' && (
-            <p className="mt-3 break-words text-red-400">
-              {withdrawalError.message}
-            </p>
-          )}
-        </section>
-
-        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-          <h2 className="text-xl font-semibold">CVT Token Approval</h2>
-
-          <input
-            type="number"
-            min="0"
-            step="1"
-            placeholder="Enter CVT amount"
-            value={cvtApprovalAmount}
-            onChange={(e) => setCvtApprovalAmount(e.target.value)}
-            className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white"
-          />
-
-          <button
-            onClick={handleCvtApproval}
-            disabled={
-              isApproving || isApprovalConfirming || chain?.id !== 11155111
-            }
-            className="mt-4 w-full rounded-xl bg-indigo-600 p-3 font-semibold hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {isApproving
-              ? 'Confirm in wallet...'
-              : isApprovalConfirming
-                ? 'Confirming approval...'
-                : 'Approve CVT'}
-          </button>
-
-          {approvalSuccess && (
-            <p className="mt-3 text-green-400">CVT approval successful!</p>
-          )}
-
-          {approvalError && (
-            <p className="mt-3 break-words text-red-400">
-              {approvalError.message}
-            </p>
-          )}
-        </section>
-
-        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-          <h2 className="text-xl font-semibold">Deposit CVT</h2>
-
-          <p className="mt-2 text-sm text-slate-400">
-            Approve CVT first, then deposit your tokens.
-          </p>
-
-          <input
-            type="number"
-            min="0"
-            step="any"
-            placeholder="Enter CVT amount to deposit"
-            value={cvtDepositAmount}
-            onChange={(e) => setCvtDepositAmount(e.target.value)}
-            className="w-full rounded-xl border border-slate-600 bg-slate-800 p-3 text-white"
-          />
-
-          <button
-            onClick={handleCvtDeposit}
-            disabled={
-              isTokenDepositing ||
-              isTokenDepositConfirming ||
-              chain?.id !== 11155111
-            }
-            className="mt-4 w-full rounded-xl bg-indigo-600 p-3 font-semibold hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {isTokenDepositing
-              ? 'Confirm in wallet...'
-              : isTokenDepositConfirming
-                ? 'Confirming deposit...'
-                : 'Deposit CVT'}
-          </button>
-
-          {tokenDepositSuccess && (
-            <p className="mt-3 text-green-400">CVT deposit successful!</p>
-          )}
-
-          {tokenDepositError && (
-            <p className="mt-3 break-words text-red-400">
-              {tokenDepositError.message}
-            </p>
-          )}
-        </section>
-
-        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-          <h2 className="text-xl font-semibold">Withdraw CVT</h2>
-
-          <input
-            type="number"
-            min="0"
-            step="1"
-            placeholder="Enter CVT amount"
-            value={cvtWithdrawAmount}
-            onChange={(e) => setCvtWithdrawAmount(e.target.value)}
-            disabled={!isOwner}
-            className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-800 p-3 text-white disabled:opacity-50"
-          />
-
-          <button
-            onClick={handleCvtWithdraw}
-            disabled={
-              !isOwner ||
-              isWithdrawalPending ||
-              isWithdrawalConfirming ||
-              chain?.id !== 11155111
-            }
-            className="mt-4 w-full rounded-xl bg-red-600 p-3 font-semibold hover:bg-red-700 disabled:opacity-50"
-          >
-            {isWithdrawalPending
-              ? 'Requesting...'
-              : isWithdrawalConfirming
-                ? 'Confirming...'
-                : 'Request CVT Withdrawal'}
-          </button>
-
-          {pendingCvtWithdrawal && pendingCvtWithdrawal[0] > 0n && (
-            <div>
-              <p>
-                Pending CVT withdrawal:{' '}
-                {formatUnits(pendingCvtWithdrawal[0], 18)} CVT
-              </p>
-
-              <p>
-                Executable at:{' '}
-                {new Date(
-                  Number(pendingCvtWithdrawal[1]) * 1000,
-                ).toLocaleString()}
-              </p>
-
-              <button
-                onClick={handleExecuteCvtWithdrawal}
-                disabled={
-                  !isOwner ||
-                  isWithdrawalPending ||
-                  isWithdrawalConfirming ||
-                  chain?.id !== 11155111 ||
-                  BigInt(currentTime) < pendingCvtWithdrawal[1]
-                }
-              >
-                Execute CVT Withdrawal
-              </button>
-
-              <button
-                onClick={handleCancelCvtWithdrawal}
-                disabled={
-                  !isOwner ||
-                  isWithdrawalPending ||
-                  isWithdrawalConfirming ||
-                  chain?.id !== 11155111
-                }
-              >
-                Cancel CVT Withdrawal
-              </button>
-            </div>
-          )}
-
-          {!isOwner && (
-            <p className="mt-3 text-amber-400">
-              Only the vault owner can withdraw CVT.
-            </p>
-          )}
-
-          {withdrawalSuccess && withdrawalType === 'CVT' && (
-            <p className="mt-3 text-green-400">CVT withdrawal successful!</p>
-          )}
-
-          {withdrawalError && withdrawalType === 'CVT' && (
-            <p className="mt-3 break-words text-red-400">
-              {withdrawalError.message}
-            </p>
-          )}
-        </section>
-
-        <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-          <h2 className="text-xl font-semibold">Vault information</h2>
-
-          <div className="mt-5 space-y-3 text-sm">
-            <p>
-              <span className="text-slate-400">Network:</span> Sepolia
-            </p>
-            <p>
-              <span className="text-slate-400">Token:</span> ChainVault Test
-              Token (CVT)
-            </p>
-            <p>
-              <span className="text-slate-400">CVT allowlisted:</span>{' '}
-              {tokenAllowed === undefined
-                ? 'Loading...'
-                : tokenAllowed
-                  ? 'Yes'
-                  : 'No'}
-            </p>
-            <p>
-              <span className="text-slate-400">Connected wallet role:</span>{' '}
-              {isOwner ? 'Vault Owner' : 'Visitor'}
-            </p>
-            <p className="break-all">
-              <span className="text-slate-400">Vault address:</span>{' '}
-              {CHAINVAULT_ADDRESS}
-            </p>
+            {/* Ledger */}
+            <Panel
+              title={
+                <>
+                  Activity
+                  {ledger.length > 0 && (
+                    <span className="ml-2 font-mono text-[12px] font-normal text-ink-3 tabular-nums">
+                      {ledger.length}
+                    </span>
+                  )}
+                </>
+              }
+              meta={
+                <Button
+                  variant="ghost"
+                  className="-mr-2 h-8 px-2 text-[13px]"
+                  onClick={() => void fetchTransactions()}
+                  disabled={isFetchingTransactions}
+                  aria-label="Refresh activity"
+                >
+                  <span className={isFetchingTransactions ? 'animate-spin' : ''}>
+                    <RefreshIcon />
+                  </span>
+                  {isFetchingTransactions ? 'Refreshing' : 'Refresh'}
+                </Button>
+              }
+            >
+              {transactionQueryError ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-6">
+                  <p className="text-sm text-ink-2">
+                    Unable to load activity. Check that the backend is running
+                    on port 4000
+                  </p>
+                  <Button
+                    variant="secondary"
+                    onClick={() => void fetchTransactions()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : ledger.length === 0 ? (
+                <p className="px-5 py-6 text-sm text-ink-3">
+                  {isFetchingTransactions ? 'Loading activity' : 'No activity yet'}
+                </p>
+              ) : (
+                <div
+                  className="ledger-scroll max-h-[424px] overflow-y-auto overscroll-contain rounded-b-2xl"
+                  tabIndex={0}
+                  aria-label="Activity, scrollable"
+                >
+                  <div className="sticky top-0 z-[1] hidden grid-cols-[96px_minmax(0,1fr)_minmax(0,auto)_96px_120px] gap-4 border-b border-line bg-card px-5 py-2 text-[12px] text-ink-3 md:grid">
+                    <span>Date</span>
+                    <span>Event</span>
+                    <span className="text-right">Amount</span>
+                    <span className="text-right">Block</span>
+                    <span className="text-right">Transaction</span>
+                  </div>
+                  <ul className="divide-y divide-line">
+                    {ledger.map((row) => (
+                      <li
+                        key={row.key}
+                        className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 px-5 py-3 transition-colors duration-150 ease-out hover:bg-raised/40 md:grid-cols-[96px_minmax(0,1fr)_minmax(0,auto)_96px_120px] md:items-center md:py-0 md:h-12"
+                      >
+                        <span className="order-3 font-mono text-[12px] text-ink-3 tabular-nums md:order-none">
+                          {formatDate(row.timestamp)}
+                        </span>
+                        <span className="order-1 flex min-w-0 items-center gap-2 text-sm md:order-none">
+                          <span className="truncate">{row.title}</span>
+                          {row.assetLabel && (
+                            <span className="shrink-0 font-mono text-[12px] text-ink-3">
+                              {row.assetLabel}
+                            </span>
+                          )}
+                          {row.status && (
+                            <span
+                              className={`shrink-0 text-[12px] ${
+                                row.status === 'Pending'
+                                  ? 'text-brass'
+                                  : 'text-ink-3'
+                              }`}
+                            >
+                              · {row.status.toLowerCase()}
+                            </span>
+                          )}
+                        </span>
+                        <span className="order-2 text-right font-mono text-[13px] whitespace-nowrap tabular-nums md:order-none">
+                          {row.figure}
+                        </span>
+                        <span className="hidden text-right font-mono text-[12px] text-ink-3 tabular-nums md:block">
+                          {row.block}
+                        </span>
+                        <a
+                          href={`https://sepolia.etherscan.io/tx/${row.hash}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={row.wallet ? `From ${row.wallet}` : undefined}
+                          className="order-4 inline-flex items-center justify-end gap-1.5 font-mono text-[12px] text-ink-2 transition-colors duration-150 ease-out hover:text-ink md:order-none"
+                        >
+                          {shortHex(row.hash, 6, 4)}
+                          <span className="text-ink-3">
+                            <ExternalIcon />
+                          </span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </Panel>
           </div>
-        </section>
 
-        <div className="mt-6 rounded-xl border border-amber-800 bg-amber-950 p-4 text-sm text-amber-200">
-          <strong>Important:</strong> Deposits are controlled by the vault
-          owner. Individual depositors cannot independently withdraw or recover
-          their deposits. Only the current owner can withdraw funds. Use testnet
-          assets only.
+          {/* ---------------- Right column ---------------- */}
+          <div
+            className="rise flex flex-col gap-6 lg:sticky lg:top-24"
+            style={{ animationDelay: '60ms' }}
+          >
+            <Panel>
+              <div className="flex flex-col gap-3 p-5">
+                <Segmented<Mode>
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: 'deposit', label: 'Deposit' },
+                    { value: 'withdraw', label: 'Withdraw' },
+                  ]}
+                />
+                <Segmented<Asset>
+                  size="sm"
+                  value={asset}
+                  onChange={setAsset}
+                  options={[
+                    { value: 'ETH', label: 'ETH' },
+                    { value: 'CVT', label: 'CVT' },
+                  ]}
+                />
+              </div>
+
+              <div className="border-t border-line p-5">
+                <AmountField
+                  asset={asset}
+                  value={
+                    mode === 'deposit'
+                      ? asset === 'ETH'
+                        ? ethAmount
+                        : cvtDepositAmount
+                      : asset === 'ETH'
+                        ? withdrawAmount
+                        : cvtWithdrawAmount
+                  }
+                  onChange={
+                    mode === 'deposit'
+                      ? asset === 'ETH'
+                        ? setEthAmount
+                        : setCvtDepositAmount
+                      : asset === 'ETH'
+                        ? setWithdrawAmount
+                        : setCvtWithdrawAmount
+                  }
+                  disabled={mode === 'withdraw' && !isOwner}
+                  hint={
+                    mode === 'deposit'
+                      ? `In wallet ${
+                          asset === 'ETH'
+                            ? walletEth
+                              ? formatAmount(formatEther(walletEth.value))
+                              : '…'
+                            : walletCvt !== undefined
+                              ? formatAmount(formatUnits(walletCvt, 18))
+                              : '…'
+                        }`
+                      : `In vault ${
+                          asset === 'ETH'
+                            ? vaultEth !== undefined
+                              ? formatAmount(formatEther(vaultEth))
+                              : '…'
+                            : vaultCvt !== undefined
+                              ? formatAmount(formatUnits(vaultCvt, 18))
+                              : '…'
+                        }`
+                  }
+                />
+
+                {mode === 'deposit' && asset === 'ETH' && (
+                  <>
+                    <Button
+                      className="mt-4 w-full"
+                      onClick={handleEthDeposit}
+                      disabled={isDepositing || isConfirming || wrongNetwork}
+                    >
+                      {isDepositing
+                        ? 'Confirm in wallet…'
+                        : isConfirming
+                          ? 'Confirming…'
+                          : 'Deposit ETH'}
+                    </Button>
+                    <StatusLine
+                      success={depositSuccess}
+                      error={depositError}
+                      successText="Deposit confirmed"
+                    />
+                  </>
+                )}
+
+                {mode === 'deposit' && asset === 'CVT' && (
+                  <>
+                    <div className="mt-4 grid grid-cols-2 gap-2">
+                      <Button
+                        variant="secondary"
+                        onClick={handleCvtApproval}
+                        disabled={
+                          isApproving || isApprovalConfirming || wrongNetwork
+                        }
+                      >
+                        <span className="font-mono text-ink-3">1</span>
+                        {isApproving
+                          ? 'Confirm…'
+                          : isApprovalConfirming
+                            ? 'Confirming…'
+                            : approvalSuccess
+                              ? 'Approved'
+                              : 'Approve'}
+                      </Button>
+                      <Button
+                        onClick={handleCvtDeposit}
+                        disabled={
+                          isTokenDepositing ||
+                          isTokenDepositConfirming ||
+                          wrongNetwork
+                        }
+                      >
+                        <span className="font-mono opacity-50">2</span>
+                        {isTokenDepositing
+                          ? 'Confirm…'
+                          : isTokenDepositConfirming
+                            ? 'Confirming…'
+                            : 'Deposit'}
+                      </Button>
+                    </div>
+                    <p className="mt-3 text-[13px] leading-5 text-ink-3">
+                      Approve the amount for the vault, then deposit it
+                    </p>
+                    <StatusLine
+                      success={approvalSuccess && !tokenDepositSuccess}
+                      error={approvalError}
+                      successText="Approval confirmed. You can deposit now"
+                    />
+                    <StatusLine
+                      success={tokenDepositSuccess}
+                      error={tokenDepositError}
+                      successText="Deposit confirmed"
+                    />
+                  </>
+                )}
+
+                {mode === 'withdraw' && (
+                  <>
+                    <Button
+                      className="mt-4 w-full"
+                      onClick={asset === 'ETH' ? handleEthWithdraw : handleCvtWithdraw}
+                      disabled={
+                        !isOwner ||
+                        !!assetPending ||
+                        isWithdrawalPending ||
+                        isWithdrawalConfirming ||
+                        wrongNetwork
+                      }
+                    >
+                      {withdrawalType === asset && isWithdrawalPending
+                        ? 'Confirm in wallet…'
+                        : withdrawalType === asset && isWithdrawalConfirming
+                          ? 'Confirming…'
+                          : 'Request withdrawal'}
+                    </Button>
+                    <p className="mt-3 text-[13px] leading-5 text-ink-3">
+                      {!isOwner
+                        ? `Only the vault owner can withdraw ${asset}`
+                        : assetPending
+                          ? `A ${asset} withdrawal is already waiting in the timelock`
+                          : 'The request unlocks after 24 hours. Execute it from the timelock'}
+                    </p>
+                    {withdrawalType === asset && (
+                      <StatusLine
+                        success={withdrawalSuccess}
+                        error={withdrawalError}
+                        successText="Transaction confirmed"
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            </Panel>
+
+            <Panel title="Vault">
+              <dl className="divide-y divide-line text-sm">
+                <InfoRow label="Network" value="Sepolia" />
+                <InfoRow label="Token" value="ChainVault Test Token (CVT)" />
+                <InfoRow
+                  label="CVT allowlisted"
+                  value={
+                    tokenAllowed === undefined ? '…' : tokenAllowed ? 'Yes' : 'No'
+                  }
+                />
+                <InfoRow label="Your role" value={isOwner ? 'Owner' : 'Visitor'} />
+                <InfoRow
+                  label="Contract"
+                  value={
+                    <a
+                      href={`https://sepolia.etherscan.io/address/${CHAINVAULT_ADDRESS}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={CHAINVAULT_ADDRESS}
+                      className="inline-flex items-center gap-1.5 font-mono text-[13px] text-ink transition-colors duration-150 ease-out hover:text-brass"
+                    >
+                      {shortHex(CHAINVAULT_ADDRESS)}
+                      <span className="text-ink-3">
+                        <ExternalIcon />
+                      </span>
+                    </a>
+                  }
+                />
+              </dl>
+              <div className="flex gap-3 border-t border-line px-5 py-4 text-[13px] leading-5 text-ink-2">
+                <span className="mt-0.5 text-ink-3">
+                  <InfoIcon />
+                </span>
+                <p>
+                  Deposits are controlled by the vault owner. Depositors cannot
+                  withdraw or recover their deposits. Use testnet assets only
+                </p>
+              </div>
+            </Panel>
+          </div>
         </div>
       </div>
     </main>
   )
 }
 
-function BalanceCard({ title, value }: { title: string; value: string }) {
+// ---------------------------------------------------------------------------
+// Pieces used by App
+// ---------------------------------------------------------------------------
+
+function Wordmark() {
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-      <p className="text-sm text-slate-400">{title}</p>
-      <p className="mt-3 text-2xl font-bold">{value}</p>
+    <span className="flex items-center gap-2.5 text-[17px] font-medium">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <circle cx="10" cy="10" r="8.25" fill="none" stroke="var(--color-ink)" strokeWidth="1.5" />
+        <line x1="10" y1="10" x2="10" y2="4.5" stroke="var(--color-brass)" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+      ChainVault
+    </span>
+  )
+}
+
+function Holding({
+  label,
+  value,
+  unit,
+  wallet,
+}: {
+  label: string
+  value?: string
+  unit: string
+  wallet?: string
+}) {
+  return (
+    <div className="p-5 md:p-6">
+      <p className="text-[13px] text-ink-3">{label}</p>
+      <p className="mt-3 text-[32px] leading-none font-medium tracking-[-0.01em] tabular-nums">
+        {value !== undefined ? formatAmount(value) : '…'}{' '}
+        <span className="text-xl text-ink-3">{unit}</span>
+      </p>
+      <p className="mt-3 font-mono text-[12px] text-ink-3 tabular-nums">
+        Wallet {wallet !== undefined ? formatAmount(wallet) : '…'} {unit}
+      </p>
+    </div>
+  )
+}
+
+function AmountField({
+  asset,
+  value,
+  onChange,
+  disabled,
+  hint,
+}: {
+  asset: Asset
+  value: string
+  onChange: (value: string) => void
+  disabled?: boolean
+  hint: string
+}) {
+  return (
+    <label className="block">
+      <span className="flex items-baseline justify-between text-[13px]">
+        <span className="text-ink-2">Amount</span>
+        <span className="font-mono text-[12px] text-ink-3 tabular-nums">
+          {hint} {asset}
+        </span>
+      </span>
+      <span
+        className={`mt-2 flex h-12 items-center rounded-[10px] border border-line bg-deep px-3 transition-colors duration-150 ease-out focus-within:border-brass/60 ${disabled ? 'opacity-40' : ''}`}
+      >
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="any"
+          placeholder="0.0"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled}
+          className="w-full min-w-0 bg-transparent font-mono text-lg text-ink tabular-nums outline-none placeholder:text-ink-3/60"
+        />
+        <span className="font-mono text-[13px] text-ink-3">{asset}</span>
+      </span>
+    </label>
+  )
+}
+
+function InfoRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex h-11 items-center justify-between gap-4 px-5">
+      <dt className="text-ink-3">{label}</dt>
+      <dd className="truncate text-right text-ink">{value}</dd>
     </div>
   )
 }
