@@ -15,6 +15,7 @@ import {
   useReadContracts,
   useConnect,
   useDisconnect,
+  usePublicClient,
   useSwitchChain,
   useWriteContract,
   useWaitForTransactionReceipt,
@@ -29,6 +30,7 @@ import {
   CVT_FAUCET_ABI,
   ERC20_ABI,
 } from './contracts'
+import { loadActivity } from './activity'
 
 const SEPOLIA_ID = 11155111
 // Backend that serves the activity history. Set VITE_API_URL when deploying.
@@ -358,6 +360,7 @@ function StatusLine({
 
 function App() {
   const queryClient = useQueryClient()
+  const publicClient = usePublicClient({ chainId: SEPOLIA_ID })
 
   const refreshBalances = useCallback(() => {
     // Contract reads (vault balances, pending withdrawals) and the wallet's
@@ -381,19 +384,7 @@ function App() {
     refetch: fetchTransactions,
   } = useQuery({
     queryKey: ['transactions'],
-    queryFn: async () => {
-      const response = await fetch(`${API_URL}/api/transactions`)
-
-      if (!response.ok) {
-        throw new Error(`API error: ${response.status}`)
-      }
-
-      const data = await response.json()
-
-      return [...(data.transactions || [])].sort(
-        (a, b) => Number(b.blockNumber) - Number(a.blockNumber),
-      )
-    },
+    queryFn: () => loadActivity(API_URL, publicClient),
   })
 
   const tokenAddresses = Array.from(
