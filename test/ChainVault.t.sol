@@ -105,6 +105,30 @@ contract ChainVaultTest is Test {
         vm.stopPrank();
     }
 
+    function testFuzz_CannotExecuteTokenWithdrawalEarly(uint256 wait) public {
+        // pick a random wait time, always less than 24 hours
+        wait = bound(wait, 0, vault.WITHDRAWAL_DELAY() - 1);
+    
+        // create a fake token and put 100 in the vault
+        ERC20Mock token = new ERC20Mock();
+        token.mint(address(vault), 100 ether);
+    
+        // owner asks to withdraw 50
+        vm.prank(owner);
+        vault.requestTokenWithdrawal(address(token), 50 ether);
+    
+        // time passes, but not enough
+        vm.warp(block.timestamp + wait);
+    
+        // owner tries to take the tokens: this must fail
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.TimelockNotExpired.selector);
+        vault.executeTokenWithdrawal(address(token));
+    
+        // all 100 tokens are still in the vault
+        assertEq(token.balanceOf(address(vault)), 100 ether);
+    }
+
     function test_TokenWithdrawalRevertsWhenPaused() public {
         ERC20Mock token = new ERC20Mock();
 
