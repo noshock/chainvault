@@ -105,26 +105,80 @@ contract ChainVaultTest is Test {
         vm.stopPrank();
     }
 
+    // ETH stays locked before 24 hours
+    function testFuzz_CannotExecuteETHWithdrawalEarly(uint256 wait) public {
+        wait = bound(wait, 0, vault.WITHDRAWAL_DELAY() - 1);
+        vm.deal(address(vault), 1 ether);
+
+        vm.prank(owner);
+        vault.requestETHWithdrawal(1 ether);
+
+        vm.warp(block.timestamp + wait);
+
+        vm.prank(owner);
+        vm.expectRevert(ChainVault.TimelockNotExpired.selector);
+        vault.executeETHWithdrawal();
+
+        assertEq(address(vault).balance, 1 ether);
+    }
+
+    // you can't cancel something that doesn't exist
+    function test_CancelWithNothingPendingReverts() public {
+        ERC20Mock token = new ERC20Mock();
+
+        vm.startPrank(guardian);
+
+        vm.expectRevert(ChainVault.NoPendingWithdrawal.selector);
+        vault.cancelETHWithdrawal();
+
+        vm.expectRevert(ChainVault.NoPendingWithdrawal.selector);
+        vault.cancelTokenWithdrawal(address(token));
+
+        vm.expectRevert(ChainVault.NoPendingGuardianChange.selector);
+        vault.cancelGuardianChange();
+
+        vm.expectRevert(ChainVault.NoPendingOwnershipTransfer.selector);
+        vault.cancelOwnershipTransfer();
+
+        vm.stopPrank();
+    }
+
+    // address(0) is not a real token
+    function test_InvalidTokenAddressReverts() public {
+        vm.startPrank(owner);
+
+        vm.expectRevert(ChainVault.InvalidTokenAddress.selector);
+        vault.requestTokenWithdrawal(address(0), 1 ether);
+
+        vm.expectRevert(ChainVault.InvalidTokenAddress.selector);
+        vault.executeTokenWithdrawal(address(0));
+
+        vm.expectRevert(ChainVault.InvalidTokenAddress.selector);
+        vault.cancelTokenWithdrawal(address(0));
+
+        vm.stopPrank();
+    }
+
     function testFuzz_CannotExecuteTokenWithdrawalEarly(uint256 wait) public {
         // pick a random wait time, always less than 24 hours
         wait = bound(wait, 0, vault.WITHDRAWAL_DELAY() - 1);
-    
+
         // create a fake token and put 100 in the vault
         ERC20Mock token = new ERC20Mock();
         token.mint(address(vault), 100 ether);
-    
+
         // owner asks to withdraw 50
         vm.prank(owner);
         vault.requestTokenWithdrawal(address(token), 50 ether);
-    
+
         // time passes, but not enough
         vm.warp(block.timestamp + wait);
-    
+
         // owner tries to take the tokens: this must fail
         vm.prank(owner);
         vm.expectRevert(ChainVault.TimelockNotExpired.selector);
         vault.executeTokenWithdrawal(address(token));
-    
+
         // all 100 tokens are still in the vault
         assertEq(token.balanceOf(address(vault)), 100 ether);
     }

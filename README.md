@@ -342,6 +342,11 @@ Run the end-to-end fork tests against the deployed Sepolia vault (skipped when `
 ```bash
 SEPOLIA_RPC_URL=your_sepolia_rpc_url forge test --match-contract ChainVaultForkTest
 ```
+The suite has 106 tests: unit, fuzz, invariant and Sepolia fork tests. `ChainVault.sol` coverage is 96.6% of lines and 86.1% of branches:
+
+```bash
+forge coverage --no-match-coverage "(test|script)"
+```
 
 Check formatting:
 
